@@ -39,6 +39,14 @@ does not rediscover them:
    `extract_items` therefore round-trips: `to_string(node)` → `from_str`.
    Costs one extra serialize pass per page; at ~50 KB/page that is still far
    below the HTTP request that produced the page.
+3. The mirror-image bug: `serde_json::from_slice::<sonic_rs::Value>` fails with
+   the *same* error on every input, valid or not. `FetchedPage::body` is a
+   `sonic_rs::Value`, so a leftover `serde_json::from_slice(&body).ok()` silently
+   returned `None` for every response — the whole mobile-API path produced
+   `ExtractError::NoJson` while HTTP was fine. Caught only by the e2e test
+   against the mock server (unit tests construct `FetchedPage` via `from_json`,
+   which bypasses that line). Regression test:
+   `providers::avito::json_body_parses_with_sonic_not_serde_json`.
 
 ## Consequences
 

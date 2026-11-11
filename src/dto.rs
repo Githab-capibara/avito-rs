@@ -378,6 +378,13 @@ pub struct ObservabilityCfg {
     /// Максимум файлов логов (как `log_max_files`).
     #[serde(default = "default_max_files")]
     pub log_max_files: u64,
+    /// OTLP-эндпоинт (`http://collector:4317`); пусто = OTLP выключен.
+    /// Работает только в сборке с фичей `otel`.
+    #[serde(default)]
+    pub otel_endpoint: String,
+    /// Период отправки OTLP-метрик, секунды.
+    #[serde(default = "default_otel_interval")]
+    pub otel_metrics_interval_s: u64,
 }
 
 fn default_log_level() -> String {
@@ -392,6 +399,10 @@ const fn default_keep_days() -> u64 {
     5
 }
 
+const fn default_otel_interval() -> u64 {
+    15
+}
+
 const fn default_max_files() -> u64 {
     10
 }
@@ -403,6 +414,8 @@ impl Default for ObservabilityCfg {
             log_dir: default_log_dir(),
             log_keep_days: default_keep_days(),
             log_max_files: default_max_files(),
+            otel_endpoint: String::new(),
+            otel_metrics_interval_s: default_otel_interval(),
         }
     }
 }

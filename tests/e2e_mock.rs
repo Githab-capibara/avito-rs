@@ -10,6 +10,7 @@
 //! Цель: убедиться, что fetch → extract → filter → enrich → notify →
 //! export → mark_seen реально работает и данные попадают в CSV/БД.
 
+use std::io::Read as _;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -135,7 +136,6 @@ impl Drop for MockAvito {
 
 /// Обслужить один запрос.
 fn serve(mut stream: TcpStream, counter: Arc<AtomicUsize>) {
-    use std::io::Read as _;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut buf = [0u8; 16_384];
     let Ok(n) = stream.read(&mut buf) else { return };
@@ -160,6 +160,11 @@ fn serve(mut stream: TcpStream, counter: Arc<AtomicUsize>) {
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
+    );
+    eprintln!(
+        "DBG-MOCK body_len={} hdr+body={}",
+        payload.len(),
+        response.len()
     );
     let _ = stream.write_all(response.as_bytes());
     let _ = stream.flush();
@@ -219,6 +224,12 @@ fn run_once(bin: &str, config: &std::path::Path, wipe_db: bool) -> Result<()> {
         .stderr(Stdio::piped())
         .spawn()
         .context("spawn binary")?;
+    let stderr = {
+        let mut s = String::new();
+        let _ = child.stderr.as_mut().unwrap().read_to_string(&mut s);
+        s
+    };
+    eprintln!("BIN-STDERR: {stderr}");
     let status = child.wait().context("wait")?;
     assert!(status.success(), "run --once exited {status}");
     Ok(())

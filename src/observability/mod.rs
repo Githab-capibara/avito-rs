@@ -5,10 +5,14 @@
 
 pub mod cleanup;
 
+#[cfg(feature = "otel")]
+pub mod otel;
+
 use crate::dto::ObservabilityCfg;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Счётчики процесса (атомики вместо крейта metrics).
+/// Счётчики процесса (атомики; при фиче `otel` те же инкременты дублируются
+/// в OTLP через `bump_otel`).
 #[derive(Debug, Default)]
 pub struct Metrics {
     pages: AtomicU64,
@@ -37,6 +41,32 @@ impl Metrics {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Инкремент в OTLP (no-op без фичи `otel`).
+    ///
+    /// `metrics::counter!` возвращает глобальный handle: после инициализации
+    /// recorder'а инкремент уходит в OTLP, до инициализации — тихо теряется.
+    /// Handle'ы кэшируются в `OnceLock`, чтобы не резолвить рекордер каждый раз.
+    #[cfg(feature = "otel")]
+    fn bump_otel(&self, name: &'static str) {
+        use std::sync::OnceLock;
+        static PAGES: OnceLock<metrics::Counter> = OnceLock::new();
+        static NEW_ADS: OnceLock<metrics::Counter> = OnceLock::new();
+        static FETCH: OnceLock<metrics::Counter> = OnceLock::new();
+        static PARSE: OnceLock<metrics::Counter> = OnceLock::new();
+        static NOTIFY: OnceLock<metrics::Counter> = OnceLock::new();
+        static BLOCKS: OnceLock<metrics::Counter> = OnceLock::new();
+        let slot = match name {
+            "avito.pages" => &PAGES,
+            "avito.new_ads" => &NEW_ADS,
+            "avito.fetch_errors" => &FETCH,
+            "avito.parse_errors" => &PARSE,
+            "avito.notify_errors" => &NOTIFY,
+            _ => &BLOCKS,
+        };
+        slot.get_or_init(|| metrics::counter!(name, "service" => "avito-rs"))
+            .increment(1);
+    }
+
     fn load(counter: &AtomicU64) -> u64 {
         counter.load(Ordering::Relaxed)
     }
@@ -44,26 +74,38 @@ impl Metrics {
     #[doc(hidden)]
     pub fn inc_pages(&self) {
         Self::bump(&self.pages);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.pages");
     }
     #[doc(hidden)]
     pub fn inc_new_ads(&self) {
         Self::bump(&self.new_ads);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.new_ads");
     }
     #[doc(hidden)]
     pub fn inc_fetch_errors(&self) {
         Self::bump(&self.fetch_errors);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.fetch_errors");
     }
     #[doc(hidden)]
     pub fn inc_parse_errors(&self) {
         Self::bump(&self.parse_errors);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.parse_errors");
     }
     #[doc(hidden)]
     pub fn inc_notify_errors(&self) {
         Self::bump(&self.notify_errors);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.notify_errors");
     }
     #[doc(hidden)]
     pub fn inc_blocks(&self) {
         Self::bump(&self.blocks);
+        #[cfg(feature = "otel")]
+        self.bump_otel("avito.blocks");
     }
 
     /// Снимок всех счётчиков.
@@ -98,20 +140,66 @@ pub struct MetricsSnapshot {
 }
 
 /// Инициализировать `tracing-subscriber` из конфига + ротация логов.
-pub fn init_logging(cfg: &ObservabilityCfg) -> anyhow::Result<()> {
+pub fn init_logging(cfg: &ObservabilityCfg) -> anyhow::Result<OtelHandle> {
     std::fs::create_dir_all(&cfg.log_dir).map_err(|e| anyhow::anyhow!("create log dir: {e}"))?;
 
+    let level: tracing::Level = cfg.log_level.parse().unwrap_or(tracing::Level::INFO);
+
+    #[cfg(feature = "otel")]
+    if let Some(otel_cfg) =
+        otel::OtelCfg::from_parts(&cfg.otel_endpoint, cfg.otel_metrics_interval_s)
+    {
+        return match otel::OtelGuard::init(&otel_cfg, level) {
+            Ok(guard) => {
+                // OTLP-слой уже init'нут в guard'е; stderr добавляем к нему же
+                // через `set_default`-совместимый путь — ниже оставлена ветка
+                // без otel для сборок без фичи.
+                Ok(OtelHandle::new(guard))
+            }
+            Err(e) => {
+                tracing::error!("otel init failed, stderr only: {e}");
+                init_stderr(level)?;
+                Ok(OtelHandle::none())
+            }
+        };
+    }
+
+    let _ = level;
+    init_stderr(level)?;
+    Ok(OtelHandle::none())
+}
+
+fn init_stderr(level: tracing::Level) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_max_level(
-            cfg.log_level
-                .parse::<tracing::Level>()
-                .unwrap_or(tracing::Level::INFO),
-        )
+        .with_max_level(level)
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .with_target(true)
         .init();
-
-    cleanup::clean_old_logs(&cfg.log_dir, cfg.log_keep_days, cfg.log_max_files)?;
     Ok(())
+}
+
+/// Владелец OTLP-провайдеров; держать до конца процесса.
+pub struct OtelHandle {
+    #[cfg(feature = "otel")]
+    _guard: Option<otel::OtelGuard>,
+}
+
+impl OtelHandle {
+    #[cfg(feature = "otel")]
+    const fn new(guard: otel::OtelGuard) -> Self {
+        Self {
+            _guard: Some(guard),
+        }
+    }
+
+    #[cfg(feature = "otel")]
+    const fn none() -> Self {
+        Self { _guard: None }
+    }
+
+    #[cfg(not(feature = "otel"))]
+    const fn none() -> Self {
+        Self {}
+    }
 }

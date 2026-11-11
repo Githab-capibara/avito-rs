@@ -50,6 +50,15 @@ default = []
 api = ["dep:axum"]
 xlsx = ["dep:rust_xlsxwriter"]
 html-fallback = ["dep:tl"]
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-appender-tracing",
+    "dep:tracing-opentelemetry",
+    "dep:metrics",
+    "dep:metrics-exporter-prometheus",
+]
 
 [dependencies.axum]
 version = "0.7"
@@ -63,6 +72,37 @@ optional = true
 
 [dependencies.tl]
 version = "0.7"
+optional = true
+
+[dependencies.opentelemetry]
+version = "0.33"
+optional = true
+
+[dependencies.opentelemetry_sdk]
+version = "0.33"
+optional = true
+features = ["rt-tokio", "trace"]
+
+[dependencies.opentelemetry-otlp]
+version = "0.33"
+optional = true
+default-features = false
+features = ["trace", "logs", "metrics", "grpc-tonic"]
+
+[dependencies.opentelemetry-appender-tracing]
+version = "0.33"
+optional = true
+
+[dependencies.tracing-opentelemetry]
+version = "0.34"
+optional = true
+
+[dependencies.metrics]
+version = "0.24"
+optional = true
+
+[dependencies.metrics-exporter-prometheus]
+version = "0.18"
 optional = true
 
 [dev-dependencies]

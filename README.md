@@ -73,6 +73,9 @@ TOML
 | lib + bin раздельно | интеграционные тесты (`tests/`) требуют публичного API | [04](./docs/adr/04-lib-bin-split.md) |
 | `api_base_override` | e2e-прогон против мока Авито без cookies/прокси | [05](./docs/adr/05-api-base-override-for-testability.md) |
 | Команда `serve` | модуль `src/api/` был мёртвым кодом без CLI-входа | [06](./docs/adr/06-rest-api-serve-subcommand.md) |
+| Hot-path JSON на `sonic-rs` | SIMD-парсинг вместо `serde_json` на каталоге | [09](./docs/adr/09-sonic-rs-json.md) |
+| HTML-fallback на `tl` | `scraper` числился зависимостью, но в коде не использовался | [10](./docs/adr/10-tl-html-fallback.md) |
+| OTLP только за фичей `otel` | трейсы/метрики не должны тащить 75 крейтов в default-сборку | [11](./docs/adr/11-otel-feature-flag.md) |
 
 ## Feature flags
 
@@ -80,7 +83,8 @@ TOML
 |------|----------|--------------|
 | `api` | REST API (`axum`) + команда `serve` | выкл |
 | `xlsx` | экспорт в `.xlsx` (`rust_xlsxwriter`) | выкл |
-| `html-fallback` | v2-экстрактор через `<script data-mfe-state>` (`scraper`) | выкл |
+| `html-fallback` | v2-экстрактор через `<script data-mfe-state>` (`tl`) | выкл |
+| `otel` | OTLP-экспорт трейсов, логов и метрик (`otel_endpoint` в конфиге) | выкл |
 
 ## Tests
 

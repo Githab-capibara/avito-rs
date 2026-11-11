@@ -18,6 +18,7 @@
 | [08](adr/08-wreq-migration.md) | Рантайм-стек HTTP на `wreq` (JA3/JA4) |
 | [09](adr/09-sonic-rs-json.md) | Hot-path JSON на `sonic-rs` (SIMD) |
 | [10](adr/10-tl-html-fallback.md) | HTML-fallback на `tl` вместо мёртвого `scraper` |
+| [11](adr/11-otel-feature-flag.md) | OTLP-экспорт только за фичей `otel` |
 
 ## Связанные материалы
 

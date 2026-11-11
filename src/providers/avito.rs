@@ -196,10 +196,12 @@ impl AvitoClient {
             };
 
             if (200..300).contains(&status) {
+                // ВАЖНО: `serde_json::from_slice` НЕ умеет собирать `sonic_rs::Value`
+                // (ошибка «invalid type: newtype struct»), поэтому парсим Sonic'ом.
                 return Ok(FetchedPage {
                     url: url.to_owned(),
                     status,
-                    body: serde_json::from_slice(&body).ok(),
+                    body: sonic_rs::from_slice(&body).ok(),
                     raw_body: body,
                 });
             }
@@ -546,4 +548,22 @@ mod tests {
             Some("https://api/items")
         );
     }
+}
+
+/// Регрессия миграции на `sonic-rs`: `FetchedPage.body` — это `sonic_rs::Value`,
+/// а `serde_json::from_slice::<sonic_rs::Value>` падает с
+/// «invalid type: newtype struct, expected a valid json» на любом JSON, включая
+/// валидный каталог. Поэтому тело всегда парсится `sonic_rs::from_slice`.
+#[test]
+fn json_body_parses_with_sonic_not_serde_json() {
+    let raw = br#"{"result":{"catalog":{"items":[{"id":1,"title":"iPhone 13"}]}}}"#;
+    let sonic: Option<sonic_rs::Value> = sonic_rs::from_slice(raw).ok();
+    assert!(sonic.is_some(), "sonic must parse");
+    // серde_json-путь для sonic-типа не работает — в этом и был баг
+    assert!(
+        serde_json::from_slice::<sonic_rs::Value>(raw).is_err(),
+        "serde_json cannot build sonic_rs::Value (documented limitation)"
+    );
+    let page = FetchedPage::from_bytes("http://x/api/9/items", raw.to_vec());
+    assert!(page.body.is_some(), "fetched page body must be populated");
 }

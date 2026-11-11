@@ -179,7 +179,7 @@ fn status(path: &std::path::Path) -> Result<()> {
 #[cfg(feature = "api")]
 fn serve(path: std::path::PathBuf, bind: String) -> Result<()> {
     let cfg = load_config(&path)?;
-    observability::init_logging(&cfg.observability)?;
+    let _otel = observability::init_logging(&cfg.observability)?;
     let metrics = Arc::new(Metrics::default());
     let state = Arc::new(api::server::ApiState::new(
         Arc::new(cfg.clone()),
@@ -212,7 +212,7 @@ fn run(path: std::path::PathBuf, once: bool) -> Result<()> {
         cfg.one_shot = true;
         cfg.pages_per_url = cfg.pages_per_url.max(1);
     }
-    observability::init_logging(&cfg.observability)?;
+    let _otel = observability::init_logging(&cfg.observability)?;
 
     if cfg.urls.is_empty() {
         anyhow::bail!(
