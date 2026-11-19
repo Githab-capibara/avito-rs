@@ -12,20 +12,28 @@ use std::process::Command;
 #[cfg(feature = "api")]
 use std::process::Stdio;
 
-/// Найти собранный бинарник рядом с тестом.
+/// Найти собранный бинарник.
+///
+/// Канонический источник — `CARGO_BIN_EXE_avito-rs`, который cargo выставляет
+/// integration-тестам. Фолбэк ищет вверх по дереву от `current_exe()`: свежий
+/// cargo (≥1.100) исполняет тест из `target/debug/build/avito-rs/<hash>/out`,
+/// старая раскладка — из `target/debug/deps`; в обоих случаях настоящий бинарник
+/// лежит в `target/debug/avito-rs`.
 fn bin() -> PathBuf {
-    let mut p = std::env::current_exe().expect("current_exe");
-    p.pop();
-    if p.join("../avito-rs").exists() {
-        p.pop();
+    if let Some(p) = option_env!("CARGO_BIN_EXE_avito-rs") {
+        let cand = PathBuf::from(p);
+        if cand.exists() {
+            return cand;
+        }
     }
-    let cand = p.join("avito-rs");
-    assert!(
-        cand.exists(),
-        "avito-rs binary not found next to {}",
-        p.display()
-    );
-    cand
+    let exe = std::env::current_exe().expect("current_exe");
+    for dir in exe.ancestors().skip(1) {
+        let cand = dir.join("avito-rs");
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    panic!("avito-rs binary not found near {}", exe.display());
 }
 
 /// Записать конфиг и вернуть путь.
