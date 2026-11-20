@@ -183,7 +183,7 @@ impl Extractor for V2HtmlExtractor {
         ExtractorKind::V2Html
     }
     fn extract(&self, page: &FetchedPage) -> Result<Vec<Listing>, ExtractError> {
-        if let Some(body) = &page.body {
+        if let Some(body) = page.json() {
             if let Some(text) = body.as_str() {
                 if let Ok(listings) = extract_state(text) {
                     return Ok(listings);

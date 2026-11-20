@@ -1,7 +1,7 @@
 # 12. Single-pass typed JSON in the hot path
 
-- **Status:** Proposed
-- **Date:** 2026-11-19
+- **Status:** Accepted
+- **Date:** 2026-11-20
 - **Deciders:** @Githab-capibara
 - **Related:** [09-sonic-rs-json.md](./09-sonic-rs-json.md),
   [../design/01-migration-and-performance-plan.md](../design/01-migration-and-performance-plan.md)
@@ -40,10 +40,12 @@ Replace the two-pass hot path with a single typed pass:
   "int | dict | None" shape (`id`, `iva`, `images`, `coords`) stay
   `Option<sonic_rs::Value>` with `#[serde(default)]`, so `normalize_id`,
   `extract_seller_slug` and friends keep working unchanged.
-- Parse `ItemsResponse` directly from the page text:
-  `sonic_rs::from_str::<ItemsResponse>` (or `from_slice_unchecked` after a
-  one-time UTF-8 validation) from `raw_body`, instead of
-  `to_string(node) → from_str`.
+- Parse the page directly into a typed node (`PageNode` + `CatalogNode` +
+  `ResultNode`, mirroring `find_items_node`'s four candidates
+  catalog → result.catalog → result → root) from `raw_body` via
+  `sonic_rs::from_slice::<PageNode>`, instead of `to_string(node) → from_str`.
+  `extract_items` (the `Value` entry) remains as the `v2_html` fallback and
+  documents the ADR-09 `from_value` gap.
 - Stop parsing eagerly in `fetch_page`: `FetchedPage::body` becomes lazy (parse
   on first access) so HTML-fallback pages are not parsed as JSON at all, and
   `raw_body` stops duplicating the buffer for the JSON path.
@@ -52,24 +54,36 @@ Replace the two-pass hot path with a single typed pass:
 
 ## Consequences
 
-- **Easier:** catalog hot path ≈ 242 µs → ≈ 105 µs per 50-listing page (×2.3) and
-  ≈ 1.28 ms → ≈ 433 µs per 200-listing page (×2.9); the CPU share of the page
-  cycle drops below the network floor at any realistic `req_per_min`.
-- **Easier:** one buffer copy less per page; `sonic_rs` no longer needs the
-  string formatter on the hot path, shrinking the release build slightly.
+- **Easier:** catalog hot path ≈ 205–240 µs → ≈ 140 µs per 50-listing page
+  (×1.6, measured 20.11.2026) and ≈ 750–880 µs → ≈ 660 µs per 200-listing
+  page; the CPU share of the page cycle drops below the network floor at any
+  realistic `req_per_min`. Exact numbers, the legacy path and the CPU cycle
+  are reproducible via `cargo run --release --example bench_hot_path`.
+- **Easier:** two buffer passes less per page: `fetch_page` parses nothing
+  eagerly, and `extract` reads bytes directly — `FetchedPage::text()`
+  (`from_utf8_lossy`, a ~34 µs copy per 33 KB page) is off the hot path.
 - **Harder:** behaviour on malformed upstream types now flows through serde
   defaults instead of the previous permissive node walk. Mitigation: the
-  loose fields stay `sonic_rs::Value`, and the golden datasets gain the
-  degenerate cases (`id` as int / string / dict / bool, missing `items`,
-  `null` coords).
+  loose fields stay `sonic_rs::Value`, and the new golden dataset
+  `evals/datasets/v1/catalog_large_50.json` (~46 KB, `catalog_two_ads`-style
+  root excluded) covers the degenerate cases: `id` null, `id` dict,
+  non-string values inside `images`, `iva` without `DateInfoStep`.
 - **Harder:** `FetchedPage::body` returning lazily is a public API change for
   the `api` feature and tests — all call sites updated in the same commit.
 - **Given up:** zero-copy `&str` fields inside `Item` (borrowed deserialization)
   — rejected: `Listing` owns its strings and outlives the page buffer; the
   copy measured at ~1 µs/listing is noise next to the parse itself.
+- **Given up (measured, not assumed):** typing `images`/`coords`/`id` into
+  `Vec<(String, String)>`-style structs — measured *slower* than
+  `Option<sonic_rs::Value>` (97.6 µs vs 85.5 µs per 50 listings): sonic-rs
+  inlines short keys in `FastStr`, so the loose `Value` is cheaper than
+  `String`-pair allocation. Only `iva` (deepest nested object) was typed.
 - **Migration:** no config or CLI changes; `cargo test` (all feature combos in
-  CI) + `tests/evals` + `tests/e2e_mock.rs` must stay green; benchmark example
-  must not regress (§2.1 baseline).
+  CI) + `tests/evals` + `tests/e2e_mock.rs` stay green; benchmark example
+  must not regress (§2.1 baseline). Datasets fix found here and kept
+  regression-tested: `gen_datasets` no longer round-trips through
+  `serde_json::Value` (BTreeMap) — that sorted object keys and broke the
+  `first_image` contract in the fixture itself.
 
 ## Alternatives considered
 

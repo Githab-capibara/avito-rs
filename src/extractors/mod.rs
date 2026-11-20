@@ -111,12 +111,10 @@ pub fn find_items_node(payload: &sonic_rs::Value) -> Option<&sonic_rs::Value> {
 }
 
 /// Хелпер для тестов/golden: извлечь объявления как JSON-строку.
+///
+/// Страница собирается без eager-парса тела (ADR-12): экстрактор читает
+/// `raw_body`, поэтому хелпер меряет ровно продовый путь.
 pub fn extract_from_json_str(kind: ExtractorKind, raw: &str) -> Result<Vec<Listing>, ExtractError> {
-    let page = FetchedPage {
-        url: "fixture".to_owned(),
-        status: 200,
-        body: sonic_rs::from_str(raw).map_err(|e| ExtractError::MalformedJson(e.to_string()))?,
-        raw_body: raw.as_bytes().to_vec(),
-    };
+    let page = FetchedPage::from_bytes("fixture", raw.as_bytes().to_vec());
     active(kind).extract(&page)
 }

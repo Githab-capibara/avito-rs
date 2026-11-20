@@ -133,7 +133,7 @@ pub async fn enrich(
                     return None;
                 }
             };
-            let Some(payload) = page.body.as_ref() else {
+            let Some(payload) = page.json() else {
                 tracing::warn!("card payload for id {id} is not JSON");
                 return None;
             };

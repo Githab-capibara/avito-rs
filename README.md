@@ -74,6 +74,7 @@ TOML
 | `api_base_override` | e2e-прогон против мока Авито без cookies/прокси | [05](./docs/adr/05-api-base-override-for-testability.md) |
 | Команда `serve` | модуль `src/api/` был мёртвым кодом без CLI-входа | [06](./docs/adr/06-rest-api-serve-subcommand.md) |
 | Hot-path JSON на `sonic-rs` | SIMD-парсинг вместо `serde_json` на каталоге | [09](./docs/adr/09-sonic-rs-json.md) |
+| Типизированный JSON одним проходом | убран round-trip и eager-парс в fetcher'е: страница 50 объявл. ~205–240 → ~140 мкс (×1.6); база — `cargo run --release --example bench_hot_path` | [12](./docs/adr/12-single-pass-typed-json.md) |
 | HTML-fallback на `tl` | `scraper` числился зависимостью, но в коде не использовался | [10](./docs/adr/10-tl-html-fallback.md) |
 | OTLP только за фичей `otel` | трейсы/метрики не должны тащить 75 крейтов в default-сборку | [11](./docs/adr/11-otel-feature-flag.md) |
 
