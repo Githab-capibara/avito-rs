@@ -125,22 +125,27 @@ pub async fn enrich(
         let client = Arc::clone(client);
         let sem = Arc::clone(&semaphore);
         handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire().await;
-            let page = match client.fetch_item(&id.to_string()).await {
-                Ok(p) => p,
-                Err(err) => {
-                    tracing::warn!("card request failed for id {id}: {err}");
+            // ADR-plan phase 3: джиттер-сон ВНЕ permit'а. Раньше `_permit`
+            // жил до конца блока и сон 0.1–0.9 с занимал слот семафора —
+            // пропускная способность обогащения проседала на 20–25 %.
+            let result = {
+                let _permit = sem.acquire().await;
+                let page = match client.fetch_item(&id.to_string()).await {
+                    Ok(p) => p,
+                    Err(err) => {
+                        tracing::warn!("card request failed for id {id}: {err}");
+                        return None;
+                    }
+                };
+                let Some(payload) = page.json() else {
+                    tracing::warn!("card payload for id {id} is not JSON");
                     return None;
-                }
-            };
-            let Some(payload) = page.json() else {
-                tracing::warn!("card payload for id {id} is not JSON");
-                return None;
-            };
-            let (description, total_views, today_views) = extract_item_details(payload);
+                };
+                extract_item_details(payload)
+            }; // permit отпущен здесь
             let mut jitter = Jitter::default();
             tokio::time::sleep(Duration::from_secs_f64(jitter.next())).await;
-            Some((index, description, total_views, today_views))
+            Some((index, result.0, result.1, result.2))
         }));
     }
 

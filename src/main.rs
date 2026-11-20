@@ -19,6 +19,11 @@ use avito_rs::security::Redactor;
 use avito_rs::storage::SqliteStore;
 use clap::{Parser, Subcommand};
 
+/// Воркеров tokio-рантайма. Целевой ПК — i7-6820HQ, 4 физических ядра;
+/// дефолт tokio = числу логических CPU (8) даёт oversubscribe на CPU-участках
+/// (парсинг/экспорт) без выигрыша на сетевом ожидании.
+const WORKER_THREADS: usize = 4;
+
 /// CLI.
 #[derive(Debug, Parser)]
 #[command(
@@ -180,6 +185,13 @@ fn status(path: &std::path::Path) -> Result<()> {
 fn serve(path: std::path::PathBuf, bind: String) -> Result<()> {
     let cfg = load_config(&path)?;
     let _otel = observability::init_logging(&cfg.observability)?;
+    if let Err(e) = crate::observability::cleanup::clean_old_logs(
+        &cfg.observability.log_dir,
+        cfg.observability.log_keep_days,
+        cfg.observability.log_max_files,
+    ) {
+        tracing::debug!("log cleanup skipped: {e}");
+    }
     let metrics = Arc::new(Metrics::default());
     let state = Arc::new(api::server::ApiState::new(
         Arc::new(cfg.clone()),
@@ -188,6 +200,7 @@ fn serve(path: std::path::PathBuf, bind: String) -> Result<()> {
     let key = cfg.security.api_key.clone();
     let router = api::server::router(state, key);
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(WORKER_THREADS)
         .enable_all()
         .build()?;
     runtime.block_on(async move {
@@ -214,6 +227,16 @@ fn run(path: std::path::PathBuf, once: bool) -> Result<()> {
     }
     let _otel = observability::init_logging(&cfg.observability)?;
 
+    // Ключи log_dir/log_keep_days/log_max_files были мёртвыми: ротация
+    // существовала, но не вызывалась (Фаза 3 плана).
+    if let Err(e) = crate::observability::cleanup::clean_old_logs(
+        &cfg.observability.log_dir,
+        cfg.observability.log_keep_days,
+        cfg.observability.log_max_files,
+    ) {
+        tracing::debug!("log cleanup skipped: {e}");
+    }
+
     if cfg.urls.is_empty() {
         anyhow::bail!(
             "no urls configured — add `urls = [...]` to {}",
@@ -222,6 +245,7 @@ fn run(path: std::path::PathBuf, once: bool) -> Result<()> {
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(WORKER_THREADS)
         .enable_all()
         .build()?;
     runtime.block_on(monitor_main(cfg, path))
