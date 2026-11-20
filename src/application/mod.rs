@@ -276,14 +276,14 @@ where
             tracing::warn!("mark_seen_batch failed: {e}");
             report.errors += 1;
         }
-        // Отслеживание цены: фиксируем текущую цену для spätere оценки снижения.
-        for ad in &fresh {
-            if let Some(price) = ad.price {
-                if let Err(e) = store.set_price(&ad.id, price) {
-                    tracing::warn!("set_price failed for {}: {e}", ad.id);
-                    report.errors += 1;
-                }
-            }
+        // Отслеживание цены: одна транзакция вместо N авто-коммитов (ADR-13).
+        let price_updates: Vec<(&str, u64)> = fresh
+            .iter()
+            .filter_map(|ad| ad.price.map(|p| (ad.id.as_str(), p)))
+            .collect();
+        if let Err(e) = store.set_prices(&price_updates) {
+            tracing::warn!("set_prices failed: {e}");
+            report.errors += 1;
         }
         advisory_sleep(cfg.pause_between_links_sec).await;
     }

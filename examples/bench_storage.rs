@@ -1,10 +1,14 @@
 //! Baseline-бенч хранилища (ADR-13). Запуск: `cargo run --release --example bench_storage`
 //!
-//! Baseline (19.11.2026, rusqlite 0.32 + WAL, 1000 строк):
-//! - `is_seen_batch` (prepare каждый раз): 7.34 мс;
-//! - `mark_seen_batch` (1 транзакция): 2.95 мс;
-//! - `set_price` ×1000 авто-коммитом: 13.55 мс;
-//! - те же 1000 upsert ОДНОЙ транзакцией + prepare_cached: 0.82 мс (×16.5).
+//! Baseline (20.11.2026, rusqlite 0.32 + WAL, 1000 строк, после ADR-13):
+//! - `is_seen_batch` (prepare_cached): 3.08 мс — было 7.34 мкс с `prepare`
+//!   на каждую строку (×2.4);
+//! - `mark_seen_batch` (1 транзакция): 2.94 мс (как было);
+//! - `set_price` ×1000 авто-коммитом: 12.34 мс (легаси-путь, оставлен для бенча);
+//! - `set_prices` батчем: 0.87 мс — ×14 к циклу.
+//!
+//! Замер `synchronous`: на tmp-диске FULL ≈ NORMAL (кэш WAL) — эффект NORMAL
+//! начинается на боевом диске с fsync. Измеряется раз в квартал, не в CI.
 
 use std::time::Instant;
 
@@ -41,19 +45,32 @@ fn main() {
         .map(|i| listing(&i.to_string(), Some(10_000 + i)))
         .collect();
 
-    bench("is_seen_batch (prepare каждый раз)", 5, || {
+    bench("is_seen_batch (prepare_cached, ADR-13)", 5, || {
         store.is_seen_batch(&ads).unwrap().len()
     });
     bench("mark_seen_batch (1 транзакция)", 5, || {
         store.mark_seen_batch(&ads).unwrap()
     });
     bench(
-        "set_price ×1000 (авто-коммит) — как сейчас",
+        "set_price ×1000 (авто-коммит) — легаси-путь",
         5,
         || {
             for ad in &ads {
                 store.set_price(&ad.id, ad.price.unwrap()).unwrap();
             }
+        },
+    );
+    bench(
+        "set_prices ×1000 батчем (прод, ADR-13)",
+        5,
+        || {
+            store
+                .set_prices(
+                    &ads.iter()
+                        .map(|ad| (ad.id.as_str(), ad.price.unwrap()))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap()
         },
     );
 

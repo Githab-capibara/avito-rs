@@ -21,7 +21,7 @@
 | [10](adr/10-tl-html-fallback.md) | HTML-fallback на `tl` вместо мёртвого `scraper` |
 | [11](adr/11-otel-feature-flag.md) | OTLP-экспорт только за фичей `otel` |
 | [12](adr/12-single-pass-typed-json.md) | Типизированный JSON одним проходом (Accepted, ×1.6) |
-| [13](adr/13-rusqlite-batched-writes.md) | Батч-записи SQLite + прагмы WAL (Proposed) |
+| [13](adr/13-rusqlite-batched-writes.md) | Батч-записи SQLite + прагмы WAL (Accepted) |
 | [14](adr/14-actix-web-api.md) | REST API на `actix-web` вместо axum (Proposed) |
 | [15](adr/15-wreq-emulation-reqwest-to-dev-deps.md) | Эмуляция JA3/JA4 в `wreq`; `reqwest` → dev-deps (Proposed) |
 | [16](adr/16-cpu-over-gpu.md) | Парсинг остаётся на CPU, GPU-офлоад отклонён (Proposed) |
