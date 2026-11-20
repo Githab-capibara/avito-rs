@@ -1,7 +1,7 @@
 # 15. `wreq` emulation; `reqwest` to dev-dependencies
 
-- **Status:** Proposed
-- **Date:** 2026-11-19
+- **Status:** Accepted
+- **Date:** 2026-11-20
 - **Deciders:** @Githab-capibara
 - **Related:** [08-wreq-migration.md](./08-wreq-migration.md),
   [14-actix-web-api.md](./14-actix-web-api.md),
@@ -40,13 +40,58 @@ Separately, `reqwest 0.12.28` is declared in `[dependencies]` but the whole
 - Keep `wreq` as the single production HTTP stack; do not adopt `netty` until it
   has a release history (revisit in 2027).
 
+### Как реализовано (20.11.2026)
+
+- `wreq-util 0.2.1`, feature `emulation` (тянет typed-builder/brotli/flate2/zstd;
+  deps ≤ MSRV 1.98). Профиль: `Profile::Chrome131` + `Platform::Android`,
+  собранные из констант `EMULATION_PROFILE`/`EMULATION_PLATFORM`, согласованных
+  с `USER_AGENT_STRING` — тест `emulation_matches_user_agent` проверяет оба
+  факта вместе.
+- Применяется в `AvitoClient::new` **и** в `rotate_proxy` (эмуляция переживает
+  ротацию прокси), первым вызовом билдера: `ClientBuilder::emulation()` в
+  документации wreq перезаписывает TLS/H1/H2-опции — поэтому он идёт до
+  остальных настроек.
+- `headers(false)` в профиле: набор заголовков остаётся наш (3 заголовка как
+  прежде) — `ClientBuilder::default_headers` тоже заменяющий, наш вызов идёт
+  после `emulation`, заголовки эмуляции не протекают (`orig_headers` у
+  профилей пуст — проверено по исходнику wreq-util). Меняем только рукопожатие,
+  поведение HTTP-слоя не трогаем.
+- `reqwest` → `[dev-dependencies]` (единственный пользователь —
+  `tests/integration.rs:119`);
+- Заодно закрыт хвост плана про `serde_json`: весь прод-код переведён на
+  sonic-rs (`convert_url`, cookies, кэш URL, telegram/vk bodies + response
+  parsing), крейт уехал в `[dev-dependencies]`. Профиль `JsonValueTrait` вместо
+  `serde_json::Value` (`get`/`as_str`/`as_bool`/`pointer` — последний берёт
+  **сегменты пути**, не JSON-pointer строку: `pointer(["response","upload_url"])`).
+- Массовое обновление зависимостей (план Фазы 4): `sonic-rs` 0.5.10 → 0.5.12
+  (requirement `0.5.11`), `rusqlite` 0.32.1 → 0.43.0, `clap` 4.6.7 → 4.6.9;
+  мёртвый `metrics-exporter-prometheus` удалён (последний предсуществующий
+  clippy-warning «unused dependency»). MSRV 1.98 подтверждён реальной сборкой
+  `cargo +1.98.0 check --all-features`.
+
+### Побочная находка: sonic-rs 0.5.11 закрыл ограничение ADR-09
+
+В 0.5.10 `serde_json::from_slice::<sonic_rs::Value>` падал с
+«invalid type: newtype struct» (это ограничение и оформляло ADR-09). В 0.5.11
+апстрим добавил `visit_newtype_struct` + `ValueBuilder` (src/value/de.rs) —
+межформатный разбор восстановлен. Продакн-путь на него не опирается (нативный
+sonic быстрее), но регрессионный тест
+`json_body_parses_with_sonic_and_interop_restored` фиксирует новый факт.
+
+### Совместимость rusqlite 0.32 → 0.43
+
+`ToSql for u64` убран (SQLite-целые — i64): введён хелпер `price_sql`
+(насыщение на `i64::MAX`), применён в `mark_seen`/`mark_seen_batch`/`set_price`/
+`set_prices`. Поведение для реальных цен (≤ i64::MAX) не изменилось.
+
 ## Consequences
 
 - **Easier:** the TLS/JA3/JA4 handshake matches the advertised browser, which is
   the only anti-ban lever among the user's five proposed replacements that
   actually applies here.
 - **Easier:** production build no longer compiles `reqwest` (+ blocking
-  machinery) — smaller binary, faster clean builds.
+  machinery) — smaller binary, faster clean builds. `serde_json` also left the
+  production graph (dev-only now).
 - **Harder:** `wreq-util` adds typed-builder/brotli/flate2/zstd to the graph,
   and the emulation profile must be kept in sync with the UA string (a test
   asserts UA/profile agreement).
@@ -54,6 +99,10 @@ Separately, `reqwest 0.12.28` is declared in `[dependencies]` but the whole
   bumping — one line, but it is now a security-relevant constant.
 - **Migration:** no config-file change required (profile derived from UA);
   telemetry test asserts the handshake emulation is active by default in e2e.
+- **Test note:** handshake-level verification against a JA3 oracle is not
+  possible in CI (needs an external probe); the agreement test + wiring
+  regression (`client_builds_with_emulation`) are the CI-level contract, the
+  real JA3 check remains a manual/periodic step (as with ADR-08).
 
 ## Alternatives considered
 

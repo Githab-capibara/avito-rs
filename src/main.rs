@@ -198,22 +198,30 @@ fn serve(path: std::path::PathBuf, bind: String) -> Result<()> {
         Arc::clone(&metrics),
     ));
     let key = cfg.security.api_key.clone();
-    let router = api::server::router(state, key);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(WORKER_THREADS)
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(&bind)
-            .await
-            .with_context(|| format!("bind {bind}"))?;
+        // ADR-14: actix-web 1:1 вместо axum — те же 6 маршрутов, те же коды.
+        let server = actix_web::HttpServer::new(move || {
+            actix_web::App::new()
+                .app_data(actix_web::web::Data::from(state.clone()))
+                .app_data(actix_web::web::Data::new(api::server::ApiKey::new(
+                    key.clone(),
+                )))
+                .configure(api::server::config)
+        })
+        .bind(&bind)
+        .with_context(|| format!("bind {bind}"))?
+        .run();
+        let handle = server.handle();
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            handle.stop(true).await;
+        });
         tracing::info!("api listening on {bind}");
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-            .context("api server")?;
+        server.await.context("api server")?;
         Ok(())
     })
 }

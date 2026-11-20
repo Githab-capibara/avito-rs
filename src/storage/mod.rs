@@ -15,6 +15,12 @@ use rusqlite::Connection;
 
 use crate::dto::Listing;
 
+/// SQLite-целое из цены: колонка INTEGER (i64), цена приходит как u64 —
+/// насыщаем на верхней границе (в БД цену > i64::MAX не выразить).
+fn price_sql(price: u64) -> i64 {
+    i64::try_from(price).unwrap_or(i64::MAX)
+}
+
 /// Схема и миграции БД.
 const MIGRATIONS: &[(&str, &str)] = &[(
     "0001_init",
@@ -156,7 +162,7 @@ impl SqliteStore {
 
     /// Пометить объявление просмотренным.
     pub fn mark_seen(&self, listing: &Listing) -> Result<()> {
-        let price = listing.price.unwrap_or(0);
+        let price = price_sql(listing.price.unwrap_or(0));
         self.lock()
             .execute(
                 "INSERT OR IGNORE INTO seen (id, price, url, first_seen) VALUES (?1, ?2, ?3, ?4)",
@@ -171,7 +177,7 @@ impl SqliteStore {
         let mut conn = self.lock();
         let tx = conn.transaction().context("begin mark_seen_batch")?;
         for listing in listings {
-            let price = listing.price.unwrap_or(0);
+            let price = price_sql(listing.price.unwrap_or(0));
             tx.execute(
                 "INSERT OR IGNORE INTO seen (id, price, url, first_seen) VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![listing.id, price, listing.url(), now_ts()],
@@ -198,7 +204,7 @@ impl SqliteStore {
                 "INSERT INTO prices (id, price, changed_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(id) DO UPDATE SET price = excluded.price,
                                              changed_at = excluded.changed_at",
-                rusqlite::params![id, i64::try_from(price).unwrap_or(0), now_ts()],
+                rusqlite::params![id, price_sql(price), now_ts()],
             )
             .context("upsert price")?;
         Ok(())
@@ -226,12 +232,8 @@ impl SqliteStore {
                 .context("prepare set_prices")?;
             let now = now_ts();
             for (id, price) in updates {
-                stmt.execute(rusqlite::params![
-                    id,
-                    i64::try_from(*price).unwrap_or(0),
-                    now
-                ])
-                .context("upsert price batch")?;
+                stmt.execute(rusqlite::params![id, price_sql(*price), now])
+                    .context("upsert price batch")?;
             }
         }
         tx.commit().context("commit set_prices")?;

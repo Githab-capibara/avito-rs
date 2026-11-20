@@ -1,7 +1,10 @@
 # 16. Keep parsing on CPU; GPU offload rejected for this workload
 
-- **Status:** Proposed
-- **Date:** 2026-11-19
+- **Status:** Rejected — отклонено **предложение** перенести парсинг на GPU
+  (пользователь, 20.11.2026). Действующее решение, зафиксированное телом
+  этого ADR: «парсинг/экспорт остаются на CPU» — подтверждено и является
+  поведением проекта.
+- **Date:** 2026-11-19 (обновлён 2026-11-20)
 - **Deciders:** @Githab-capibara
 - **Related:** [../design/01-migration-and-performance-plan.md](../design/01-migration-and-performance-plan.md)
 

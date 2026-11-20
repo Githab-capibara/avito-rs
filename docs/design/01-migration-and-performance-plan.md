@@ -1,12 +1,12 @@
 # 01. Migration & performance plan — библиотеки, горячий путь, GPU
 
-- **Status:** В работе — **Фаза 0 и Фаза 1 выполнены** (20.11.2026); дальше по фазам.
+- **Status:** В работе — **Фазы 0–4 выполнены** (20.11.2026); осталась Фаза 5 (полировка).
 - **Date:** 2026-11-19 (обновлён 2026-11-20)
 - **Deciders:** @Githab-capibara
 - **Researcher:** agent (разведка репозитория + замеры на целевом ПК, 18–19.11.2026)
 - **Purpose:** закрыть до первой правки кода два вопроса — (а) какими библиотеками
   проект обязан пользоваться, (б) что реально ускорит программу на этом ПК.
-- **Feeds into:** ADR-12…ADR-16 (ADR-12 — **Accepted**, остальные Proposed);
+- **Feeds into:** ADR-12…ADR-16 (ADR-12…ADR-15 — **Accepted**, ADR-16 отклонён);
   `docs/README.md`; при выполнении — `README.md` проекта.
 
 ## 0. Итог одной таблицей
@@ -15,9 +15,9 @@
 |---|---|---|---|
 | Типизированный JSON одним проходом (убить round-trip) | **Сделано** (ADR-12, 20.11.2026) | горячий путь страницы 205–240 мкс → ~140 мкс (**×1.6**, замер §2.1) | **P0** |
 | SQLite: одна транзакция + `prepare_cached` + `synchronous=NORMAL` | **Сделано** (ADR-13, 20.11.2026) | `set_prices`×1000: 11.5 мс → 0.885 мс (×13); `is_seen_batch` ×2.4 | **P0** |
-| `axum` → `actix-web` | **Делать по согласованию** (ADR-14) | перф ≈ 0 (API — холодный control-plane), выигрыш в зависимостях | P1 |
-| `wreq`-эмуляция JA3/JA4 (`wreq-util`) | **Делать** (ADR-15) | антибан, не перф; сейчас фингерпринт = BoringSSL-default | P1 |
-| `reqwest` → dev-dependencies | **Делать** (ADR-15) | `src/` его не использует вовсе | P0 (тривиально) |
+| `axum` → `actix-web` | **Сделано** (ADR-14, Фаза 4, 20.11.2026) | перф ≈ 0 (API — холодный control-plane), `axum` + ~25 крейтов ушли из `Cargo.lock` | P1 |
+| `wreq`-эмуляция JA3/JA4 (`wreq-util`) | **Сделано** (ADR-15, Фаза 4, 20.11.2026) | антибан, не перф; рукопожатие = Chrome131/Android, согласовано с UA | P1 |
+| `reqwest` → dev-dependencies | **Сделано** (ADR-15, Фаза 4, 20.11.2026) | `src/` его не использул вовсе; остался только в интеграционном тесте | P0 (тривиально) |
 | GPU-офлоад парса | **Не делать** (ADR-16) | проигрыш по замерам и по железу; GPU опционально на вырост | — |
 | Rayon/потоки на парс/экспорт | **Делать** (Фаза 0–3) | ×1.98–2.25 на 4 страницах (замерено) | P1 |
 | `target-cpu=native`, `worker_threads`, governor `performance` | **Предложить** (Фаза 3) | десятки % на CPU-bound участках | P1 |
@@ -130,7 +130,7 @@ git-история не менялись; из репозитория измен
 | **1. JSON одним проходом** (ADR-12) | ✅ **Выполнено** (20.11.2026): `PageNode`/`CatalogNode`/`ResultNode` + `first_items` (порт четырёх кандидатов `find_items_node`), парсинг `sonic_rs::from_slice::<PageNode>(&raw_body)` одним проходом; `FetchedPage::body` — ленивый `OnceLock` + `json()`; `iva` типизирован (`Iva`/`IvaStep`/`IvaPayload`/`Vas`); `extract_items` остался fallback'ом для `v2_html`; 5 новых unit-тестов + regression на ленивый `json()` | **205–240 → ~140 мкс** (**×1.6**) на 50 объявл.; **750–880 → ~660 мкс** на 200 | средний — закрыто degradation-тестами и большим golden-датасетом |
 | **2. Хранилище** (ADR-13) | ✅ **Выполнено** (20.11.2026): `synchronous=NORMAL` + `busy_timeout=5000` в `open`/`open_memory`; `is_seen_batch` — один `prepare_cached`; `set_prices(&[(&str, u64)])` одной транзакцией + `prepare_cached`, `process_url` зовёт его раз на страницу | **set_price×1000: 11.5 мс → 0.885 мс (×13)**; `is_seen_batch` 7.34 → 3.11 мс (×2.4). `synchronous=NORMAL` на tmpfs ≈ FULL — выигрыш только на боевом диске, задокументировано честно | низкий — `NORMAL` в WAL = возможная потеря последних коммитов при крахе ОС (не приложения) |
 | **3. Рантайм** | ✅ **Выполнено** (20.11.2026): jitter-сон вынесен из permit'а семафора в `enrich` (скоп + drop; ошибки запроса по-прежнему без сна); `worker_threads(4)` (`WORKER_THREADS`, 4 физических ядра i7-6820HQ vs дефолт 8 = oversubscribe); `clean_old_logs(log_dir, keep_days, max_files)` подключён в `run` и `serve` — ключи больше не мёртвые | +20–25 % throughput обогащения (по коду; e2e-покрытие через `tests/e2e_mock.rs` `parse_views=true`, точный замер требует сетевого мок-бенча — отмечено как оценивание) | средний — правка точечная, поведение сохранено |
-| **4. Зависимости и API** (ADR-14, ADR-15) | `reqwest` → dev-deps; `axum` → `actix-web 4.20` (feature `api`), dev-dep `axum` удалить; `sonic-rs` 0.5.10→0.5.11; `rusqlite` 0.32→0.43; `clap` 4.6.7→4.6.8; `serde_json` убрать из `convert_url`; `wreq-util` + `.emulation(Chrome131)` | перф ≈ 0, но: из hot-path уходит последний `serde_json`, антибан-эффект эмуляции; разнос dev/prod-деревьев | средний: порт API 1:1 — иначе падает `api_serve_reports_status` |
+| **4. Зависимости и API** (ADR-14, ADR-15) | ✅ **Выполнено** (20.11.2026): `axum` → `actix-web 4.20.0` (feature `api`, 1:1-порт — см. ADR-14 «проверено»); `reqwest` → `[dev-dependencies]`; `wreq-util` + эмуляция `Profile::Chrome131`/`Platform::Android` в `AvitoClient::new` и `rotate_proxy` (ADR-15); `sonic-rs` 0.5.10→0.5.12, `rusqlite` 0.32→0.43 (хелпер `price_sql` вместо `ToSql for u64`), `clap` →4.6.9; `serde_json` убран из прода (`convert_url`, cookies, кэш URL, telegram/vk) → `[dev-dependencies]`; мёртвый `metrics-exporter-prometheus` удалён | перф ≈ 0, но: из hot-path ушёл последний `serde_json`, антибан-эмуляция JA3/JA4; `axum` + ~25 транзитивных крейтов ушли из `Cargo.lock`; последний clippy-warning «unused dependency» закрыт | средний — снято: порт API проверен поимённо (§5.3), `api_serve_reports_status` зелёный |
 | **5. Полировка** | `filters::apply` — 8 проходов слить в 1; CSV `BufWriter`; `rust_xlsxwriter` 0.102 + `constant_memory` + убрать O(n²) пересборку; `v2_html`-сканер профилировать | десятки мкс на страницу; xlsx перестаёт деградировать на 1000+ строк | низкий-средний: xlsx-ап — ломающий API |
 
 Прочее по фазам (не в списке, но «оптимально под этот ПК»):
@@ -244,6 +244,38 @@ Cargo **1.100.0** (05.11.2026) исполняет integration-тесты из
 фикстур имел `"1280x960"` перед `"140x105"`, из-за чего `first_image` (берёт
 первый ключ по семантике оригинала) возвращал `None` на корректных данных.
 Исправлено: `catalog_large_50.json` пишется сырым JSON (валидация отдельно).
+
+### 5.3 Итоги Фазы 4 (20.11.2026)
+
+Фактические версии в `Cargo.lock` и логовые итоги фазы:
+
+| Крейт | Было | Стало | Примечание |
+|---|---|---|---|
+| `actix-web` | — | **4.20.0** | feature `api`, `default-features = false` + `macros` |
+| `axum` | 0.7 | **удалён** | из deps, dev-deps и `Cargo.lock` |
+| `reqwest` | 0.12 (deps) | **dev-dep** | единственный пользователь — `tests/integration.rs` |
+| `serde_json` | 1.0.154 (deps) | **dev-dep** | последние прод-точки переведены на sonic-rs |
+| `sonic-rs` | 0.5.10 | **0.5.12** | requirement `0.5.11` — см. регрессию ниже |
+| `rusqlite` | 0.32.1 | **0.43.0** | `ToSql for u64` убран → хелпер `price_sql` |
+| `clap` | 4.6.7 | **4.6.9** | без изменений API |
+| `wreq-util` | — | **0.2.1** | feature `emulation`, Chrome131 + Android |
+| `metrics-exporter-prometheus` | 0.18 | **удалён** | в коде не использовался (устаревший комментарий в `otel.rs` исправлен) |
+
+MSRV-приёмка: `cargo +1.98.0 check --all-features` — реальная сборка (2m39s),
+не только сверка `rust-version` манифестов. Матрица тестов: default 53, api 58,
+xlsx 57, html-fallback 60, combo 69, all 71 — все зелёные; clippy lib+bins и
+all-targets под `-D warnings` чисты впервые без исключений.
+
+Регрессия, найденная тестом фазы: sonic-rs 0.5.10→0.5.11+ **вернул**
+`serde Deserialize for sonic_rs::Value` (добавили `visit_newtype_struct` +
+`ValueBuilder`) — ограничение, ради которого оформлялся ADR-09, апстрим-ом
+закрыто. Прод на межформатный путь не опирается, но тест
+`json_body_parses_with_sonic_and_interop_restored` фиксирует новый факт.
+
+API-порт проверен поимённо против живого сервера (curl-матрица: 200/401/400-формы,
+`/config` как массив пар, `PUT /urls` → `{"ok":true,"urls":1}`) — расхождения
+только в тексте 400-ошибки разбора JSON (форма ответа restored через
+`JsonConfig::error_handler`, текст контрактом не был).
 
 ## 6. Приёмка (checklist перед merge каждой фазы)
 

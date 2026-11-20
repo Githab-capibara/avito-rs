@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use super::backoff::Backoff;
 use crate::dto::{AppConfig, Notification};
 use crate::security::Redactor;
+use sonic_rs::JsonValueTrait;
 use wreq::Client;
 
 /// Один экземпляр VK-бота.
@@ -51,7 +52,7 @@ impl VkNotifier {
     }
 
     /// Вызов метода VK API.
-    async fn call(&self, method: &str, params: &[(&str, String)]) -> Result<serde_json::Value> {
+    async fn call(&self, method: &str, params: &[(&str, String)]) -> Result<sonic_rs::Value> {
         let url = format!("{}/{method}", self.api_base);
         let backoff = Backoff::default();
         for attempt in 1..=3 {
@@ -61,10 +62,13 @@ impl VkNotifier {
             let res = self.http.post(&url).form(&body).send().await;
             match res {
                 Ok(r) if r.status().is_success() => {
-                    let payload: serde_json::Value = r
-                        .json()
-                        .await
-                        .map_err(|e| anyhow::anyhow!("vk body: {e}"))?;
+                    let payload: sonic_rs::Value = {
+                        let bytes = r
+                            .bytes()
+                            .await
+                            .map_err(|e| anyhow::anyhow!("vk body: {e}"))?;
+                        sonic_rs::from_slice(&bytes).map_err(|e| anyhow::anyhow!("vk body: {e}"))?
+                    };
                     if let Some(err) = payload.get("error") {
                         let red = self.redactor.redact(&err.to_string());
                         tracing::warn!("vk {method} error: {red}");
@@ -144,11 +148,11 @@ impl VkNotifier {
             return Ok(None);
         };
         let peer = self.peer_ids.first().copied().unwrap_or(0).to_string();
-        let server: serde_json::Value = self
+        let server: sonic_rs::Value = self
             .call("photos.getMessagesUploadServer", &[("peer_id", peer)])
             .await?;
         let upload_url = server
-            .pointer("/response/upload_url")
+            .pointer(["response", "upload_url"])
             .and_then(|u| u.as_str())
             .unwrap_or_default()
             .to_owned();
@@ -159,7 +163,11 @@ impl VkNotifier {
         let form = wreq::multipart::Form::new().part("photo", part);
         let saved = match self.http.post(&upload_url).multipart(form).send().await {
             Ok(r) => match r.error_for_status() {
-                Ok(ok_r) => ok_r.json::<serde_json::Value>().await.ok(),
+                Ok(ok_r) => ok_r
+                    .bytes()
+                    .await
+                    .ok()
+                    .and_then(|bytes| sonic_rs::from_slice::<sonic_rs::Value>(&bytes).ok()),
                 Err(e) => {
                     tracing::warn!("vk photo upload failed: {e}");
                     None
@@ -196,7 +204,7 @@ impl VkNotifier {
         let resp = self.call("photos.saveMessagesPhoto", &params).await?;
         // Вложение: `photo<owner>_<id>` из ответа saveMessagesPhoto
         let attachment = resp
-            .pointer("/response")
+            .pointer(["response"])
             .and_then(|r| {
                 let owner = r.get("owner_id").and_then(|v| v.as_str());
                 let photo_id = r.get("photo_id").and_then(|v| v.as_str());
@@ -206,7 +214,7 @@ impl VkNotifier {
                 }
             })
             .or_else(|| {
-                resp.pointer("/response/owner_photo_id")
+                resp.pointer(["response", "owner_photo_id"])
                     .and_then(|v| v.as_str())
                     .map(str::to_owned)
             });

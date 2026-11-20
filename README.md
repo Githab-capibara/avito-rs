@@ -23,7 +23,7 @@ src/
 ├── application/enrich.rs  обогащение: просмотры/описание из карточек
 ├── security/           Redactor: секреты не попадают в логи
 ├── observability/      tracing + метрики
-└── api/                REST API (feature api, axum)
+└── api/                REST API (feature api, actix-web)
 
 tests/                  интеграционные golden-тесты
 evals/datasets/v1/      фиксированные входы/выходы для golden-сверок
@@ -77,12 +77,14 @@ TOML
 | Типизированный JSON одним проходом | убран round-trip и eager-парс в fetcher'е: страница 50 объявл. ~205–240 → ~140 мкс (×1.6); база — `cargo run --release --example bench_hot_path` | [12](./docs/adr/12-single-pass-typed-json.md) |
 | HTML-fallback на `tl` | `scraper` числился зависимостью, но в коде не использовался | [10](./docs/adr/10-tl-html-fallback.md) |
 | OTLP только за фичей `otel` | трейсы/метрики не должны тащить 75 крейтов в default-сборку | [11](./docs/adr/11-otel-feature-flag.md) |
+| `actix-web` вместо `axum` | один HTTP-стек с `wreq`, поведение API 1:1, −25 крейтов в lock | [14](./docs/adr/14-actix-web-api.md) |
+| `wreq-util` эмуляция Chrome131/Android | рукопожатие согласовано с UA (JA3/JA4) — антибан | [15](./docs/adr/15-wreq-emulation-reqwest-to-dev-deps.md) |
 
 ## Feature flags
 
 | Флаг | Включает | По умолчанию |
 |------|----------|--------------|
-| `api` | REST API (`axum`) + команда `serve` | выкл |
+| `api` | REST API (`actix-web`) + команда `serve` | выкл |
 | `xlsx` | экспорт в `.xlsx` (`rust_xlsxwriter`) | выкл |
 | `html-fallback` | v2-экстрактор через `<script data-mfe-state>` (`tl`) | выкл |
 | `otel` | OTLP-экспорт трейсов, логов и метрик (`otel_endpoint` в конфиге) | выкл |

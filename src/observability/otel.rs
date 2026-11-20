@@ -97,8 +97,9 @@ impl OtelGuard {
         ));
 
         // --- metrics ---
-        // `metrics-exporter-prometheus` здесь только ради recorder'а: он же
-        // умеет OTLP-push через `opentelemetry` bridge.
+        // Метрики идут через `metrics` + opentelemetry-otlp напрямую;
+        // ранний план был пустить их через recorder `metrics-exporter-prometheus`,
+        // но код recorder не использовал — крейт удалён из зависимостей (Фаза 4).
         let reader = PeriodicReader::builder(
             opentelemetry_otlp::MetricExporter::builder()
                 .with_tonic()

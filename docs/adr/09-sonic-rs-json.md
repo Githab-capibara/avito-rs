@@ -7,8 +7,7 @@
 
 ## Context
 
-`serde_json` is the correct default and we keep it for tests/fixtures and for
-`axum`'s `Json` extractor (which is hard-wired to `serde_json::Value`). But on
+`serde_json` is the correct default and we keep it for tests/fixtures. But on
 the hot path — a 50 KB catalog page parsed once per source per cycle — it is the
 single biggest non-HTTP cost in the monitor loop.
 
@@ -51,8 +50,12 @@ does not rediscover them:
 ## Consequences
 
 - **Easier:** hot-path parse is faster (SIMD, buffer-reusing).
-- **Easier:** `serde_json` stays where it is genuinely needed (axum `Json`,
-  test fixtures), so the dependency is not deleted, only demoted.
+- **Easier:** `serde_json` stays where it is genuinely needed (test fixtures),
+  so the dependency is not deleted, only demoted.
+- **Update 20.11.2026 (Фаза 4):** axum уже нет (ADR-14 — actix-web, `Json<T>`
+  работает с любым `DeserializeOwned`), а последние прод-пользователи
+  `serde_json` (cookies, `convert_url`, кэш URL, telegram/vk) переведены на
+  sonic-rs — крейт окончательно переехал в `[dev-dependencies]` (ADR-15).
 - **Harder:** `Value` is trait-based, so every match on `Value` variants and
   every `.get("k")` call had to be rewritten; `JsonValueTrait` must be in scope
   per module.
