@@ -79,23 +79,32 @@ TOML
 | OTLP только за фичей `otel` | трейсы/метрики не должны тащить 75 крейтов в default-сборку | [11](./docs/adr/11-otel-feature-flag.md) |
 | `actix-web` вместо `axum` | один HTTP-стек с `wreq`, поведение API 1:1, −25 крейтов в lock | [14](./docs/adr/14-actix-web-api.md) |
 | `wreq-util` эмуляция Chrome131/Android | рукопожатие согласовано с UA (JA3/JA4) — антибан | [15](./docs/adr/15-wreq-emulation-reqwest-to-dev-deps.md) |
+| Фаза 5: однопроходные filters, буфер CSV, xlsx constant_memory | filters ×1.5; xlsx 5000 строк — пик RSS 17.8 → 11.7 МБ | [17](./docs/adr/17-phase5-hot-path-polish.md) |
 
 ## Feature flags
 
 | Флаг | Включает | По умолчанию |
 |------|----------|--------------|
 | `api` | REST API (`actix-web`) + команда `serve` | выкл |
-| `xlsx` | экспорт в `.xlsx` (`rust_xlsxwriter`) | выкл |
+| `xlsx` | экспорт в `.xlsx` (`rust_xlsxwriter` 0.102, режим `constant_memory`) | выкл |
 | `html-fallback` | v2-экстрактор через `<script data-mfe-state>` (`tl`) | выкл |
 | `otel` | OTLP-экспорт трейсов, логов и метрик (`otel_endpoint` в конфиге) | выкл |
 
 ## Tests
 
 ```bash
-cargo test                 # 43 unit + golden-теста
+cargo test                 # default: 57 unit + golden/e2e-сьюты
 cargo test --test evals    # извлечение, dedup, фильтры
 cargo test --test datasets # golden-сверка с evals/datasets/v1/*.json
 cargo test --test gen_datasets -- --ignored  # обновить датасеты
+```
+
+Бенчимарки (release, минимум из 5–7 прогонов):
+
+```bash
+cargo run --release --example bench_hot_path                    # JSON, filters, CPU-цикл
+cargo run --release --features xlsx --example bench_xlsx        # xlsx constant_memory
+cargo run --release --features html-fallback --example bench_v2_html  # HTML-fallback
 ```
 Сборка тянет BoringSSL через `btls-sys` — нужен C-тулчейн
 (`cmake`, `perl`, `clang`/`cc`); на Arch это `pacman -S cmake perl clang`.

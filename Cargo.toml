@@ -6,7 +6,6 @@ rust-version = "1.98"
 description = "Rust port of Duff89/parser_avito: Avito listing monitor with filters, dedup, price tracking, Telegram/VK notifications, CSV/XLSX export"
 license = "MIT"
 repository = "https://github.com/Githab-capibara/avito-rs"
-homepage = "https://github.com/Githab-capibara/avito-rs"
 readme = "README.md"
 keywords = ["avito", "scraper", "monitor", "telegram", "async"]
 categories = ["command-line-utilities", "web-programming", "asynchronous"]
@@ -67,7 +66,8 @@ default-features = false
 features = ["macros"]
 
 [dependencies.rust_xlsxwriter]
-version = "0.6"
+version = "0.102"
+features = ["constant_memory"]
 optional = true
 
 [dependencies.tl]

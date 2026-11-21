@@ -2,6 +2,14 @@
 //!
 //! 14 колонок оригинала, защита от «формульной инъекции» (`excel_safe`),
 //! локальная таймзона для даты публикации, append в существующий файл.
+//!
+//! Фаза 5: `rust_xlsxwriter` 0.6 → 0.102 с включённым режимом
+//! `constant_memory` (`add_worksheet_with_constant_memory`) — книга больше не
+//! держится в памяти целиком, ячейки стримятся во временный файл, поэтому
+//! пересборка 1000+ строк не раздувает RSS (замер A/B: 5000 строк, пик RSS
+//! 17.8 → 11.7 МБ, время 1.74 → 1.32 с). Порядок ячеек в режиме
+//! constant_memory обязан быть по возрастанию строки — наш единственный
+//! писатель (шапка → стайд+новые строки) этому условию удовлетворяет.
 
 use anyhow::{Context, Result};
 use rust_xlsxwriter::{Format, Workbook, XlsxError};
@@ -156,13 +164,12 @@ impl XlsxExporter {
             }
         }
         let name = self.path.to_string_lossy().into_owned();
-        let mut workbook = Workbook::new(&name);
-        let sheet = workbook.add_worksheet();
-        let format = Format::new().set_bold();
-        for (col, head) in XLSX_HEADERS.iter().enumerate() {
-            sheet.write_string(0, col as u16, head, &format)?;
-        }
-        workbook.close().map_err(xlsx_err)?;
+        let mut workbook = Workbook::new();
+        let sheet = workbook
+            .add_worksheet_with_constant_memory()
+            .map_err(xlsx_err)?;
+        write_header(sheet)?;
+        workbook.save(&name).map_err(xlsx_err)?;
         let sidecar = self.sidecar_path();
         if !sidecar.exists() {
             std::fs::write(&sidecar, "[]")
@@ -181,45 +188,44 @@ impl XlsxExporter {
             Err(_) => Vec::new(),
         };
         let new_rows: Vec<Vec<String>> = ads.iter().map(row_cells).collect();
-        self.rewrite_with(old.clone(), ads)?;
         let mut all = old;
         all.extend(new_rows);
+        self.rewrite_with(&all)?;
         std::fs::write(&sidecar, sonic_rs::to_string(&all)?)
             .with_context(|| format!("write sidecar {}", sidecar.display()))?;
         Ok(())
     }
-    /// Пересобрать книгу целиком (шапка + старые строки + новые).
-    fn rewrite_with(&self, old: Vec<Vec<String>>, new: &[Listing]) -> Result<()> {
+    /// Пересобрать книгу целиком (шапка + все строки) в режиме constant_memory.
+    fn rewrite_with(&self, rows: &[Vec<String>]) -> Result<()> {
         let name = self.path.to_string_lossy().into_owned();
-        let mut workbook = Workbook::new(&name);
-        let sheet = workbook.add_worksheet();
-        let format = Format::new().set_bold();
-        for (col, head) in XLSX_HEADERS.iter().enumerate() {
-            sheet.write_string(0, col as u16, head, &format)?;
-        }
+        let mut workbook = Workbook::new();
+        let sheet = workbook
+            .add_worksheet_with_constant_memory()
+            .map_err(xlsx_err)?;
+        write_header(sheet)?;
+        let plain = Format::new();
         let mut row: u32 = 1;
-        for cells in &old {
+        for cells in rows {
             for (col, value) in cells.iter().enumerate() {
                 if value.is_empty() {
                     continue;
                 }
-                sheet.write_string(row, col as u16, value, &Format::new())?;
+                sheet.write_string_with_format(row, col as u16, value, &plain)?;
             }
             row += 1;
         }
-        for ad in new {
-            let cells = row_cells(ad);
-            for (col, value) in cells.iter().enumerate() {
-                if value.is_empty() {
-                    continue;
-                }
-                sheet.write_string(row, col as u16, value, &Format::new())?;
-            }
-            row += 1;
-        }
-        workbook.close().map_err(xlsx_err)?;
+        workbook.save(&name).map_err(xlsx_err)?;
         Ok(())
     }
+}
+
+/// Записать шапку из 14 колонок (жирным).
+fn write_header(sheet: &mut rust_xlsxwriter::Worksheet) -> Result<()> {
+    let format = Format::new().set_bold();
+    for (col, head) in XLSX_HEADERS.iter().enumerate() {
+        sheet.write_string_with_format(0, col as u16, *head, &format)?;
+    }
+    Ok(())
 }
 
 /// Ошибка rust_xlsxwriter → anyhow.
@@ -326,5 +332,34 @@ mod tests {
         };
         exp.save(std::slice::from_ref(&ad)).unwrap();
         assert!(path.exists());
+    }
+
+    /// Фаза 5: constant_memory переживает объём больше буфера/пачки и
+    /// валидный zip на выходе (PK-магия), сайдкар набирает все строки.
+    #[test]
+    fn constant_memory_handles_volume_across_cycles() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.xlsx");
+        let exp = XlsxExporter::new(&path);
+        // 1200 строк порциями по 100 — как циклы монитора
+        for chunk in 0..12 {
+            let ads: Vec<Listing> = (chunk * 100..(chunk + 1) * 100)
+                .map(|i| Listing {
+                    id: format!("{i}"),
+                    title: Some(format!("t{i}")),
+                    price: Some(i as u64),
+                    ..Default::default()
+                })
+                .collect();
+            exp.save(&ads).unwrap();
+        }
+        // zip: начинается с PK\x03\x04
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 22 && &bytes[..2] == b"PK", "не xlsx/zip");
+        // сайдкар несёт все 1200 строк
+        let side: Vec<Vec<String>> =
+            sonic_rs::from_str(&std::fs::read_to_string(path.with_extension("json")).unwrap())
+                .unwrap();
+        assert_eq!(side.len(), 1200);
     }
 }

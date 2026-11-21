@@ -3,7 +3,7 @@
 | Документ | Назначение |
 |----------|------------|
 | [config-reference.md](config-reference.md) | Полный список ключей TOML с дефолтами и типами |
-| [design/01-migration-and-performance-plan.md](design/01-migration-and-performance-plan.md) | План миграции библиотек + горячий путь + GPU (статус Plan) |
+| [design/01-migration-and-performance-plan.md](design/01-migration-and-performance-plan.md) | План миграции библиотек + горячий путь + GPU (статус Plan; Фазы 0–5 выполнены) |
 | [adr/](adr/) | Архитектурные решения (формат Michael Nygard) |
 | [../config.example.toml](../config.example.toml) | Рабочий стартовый конфиг (все ключи) |
 
@@ -25,6 +25,7 @@
 | [14](adr/14-actix-web-api.md) | REST API на `actix-web` вместо axum (Accepted) |
 | [15](adr/15-wreq-emulation-reqwest-to-dev-deps.md) | Эмуляция JA3/JA4 в `wreq`; `reqwest` → dev-deps (Accepted) |
 | [16](adr/16-cpu-over-gpu.md) | Парсинг остаётся на CPU, GPU-офлоад отклонён (Rejected) |
+| [17](adr/17-phase5-hot-path-polish.md) | Фаза 5: однопроходные filters, буфер CSV, xlsx constant_memory (Accepted) |
 
 ## Связанные материалы
 
