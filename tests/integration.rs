@@ -400,7 +400,6 @@ fn library_surface_api_state_subscribe_reachable_by_full_path() {
         std::sync::Arc::new(avito_rs::dto::AppConfig::default()),
         std::sync::Arc::new(avito_rs::observability::Metrics::new()),
     );
-    let rx: tokio::sync::watch::Receiver<bool> =
-        avito_rs::api::server::ApiState::subscribe(&st);
+    let rx: tokio::sync::watch::Receiver<bool> = avito_rs::api::server::ApiState::subscribe(&st);
     assert!(!*rx.borrow(), "стартовый сигнал — false");
 }
