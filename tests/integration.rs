@@ -62,6 +62,7 @@ fn write_config(dir: &Path) -> PathBuf {
 
 /// Конфиг с API-ключом: `api_key = "it-token"` включает заголовок `x-api-key`
 /// на POST/PUT-маршрутах (см. `KEY_HEADER` в `api/server.rs`).
+#[cfg(feature = "api")]
 fn write_config_with_key(dir: &Path) -> PathBuf {
     let cfg = dir.join("it-key.toml");
     std::fs::write(
