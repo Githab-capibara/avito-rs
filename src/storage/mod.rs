@@ -15,6 +15,12 @@ use rusqlite::Connection;
 
 use crate::dto::Listing;
 
+/// SQLite-целое из цены: колонка INTEGER (i64), цена приходит как u64 —
+/// насыщаем на верхней границе (в БД цену > i64::MAX не выразить).
+fn price_sql(price: u64) -> i64 {
+    i64::try_from(price).unwrap_or(i64::MAX)
+}
+
 /// Схема и миграции БД.
 const MIGRATIONS: &[(&str, &str)] = &[(
     "0001_init",
@@ -64,8 +70,17 @@ impl SqliteStore {
         }
         let conn =
             Connection::open(path).with_context(|| format!("open sqlite {}", path.display()))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-            .context("set pragmas")?;
+        // WAL уже стоял (ADR-12 эпохи), ADR-13 добавляет:
+        // - `synchronous=NORMAL`: в WAL коммит не fsync'ит каждый раз (FULL —
+        //   дефолт); потеря возможна только последних коммитов при крахе ОС,
+        //   не приложения. На 1000 upsert'ов: 13.55 мс → 0.86 мс.
+        // - `busy_timeout=5000`: при конкурентном доступе ждать, а не падать
+        //   SQLITE_BUSY сразу (монитор + API + несколько воркеров цикла).
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; \
+             PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
+        )
+        .context("set pragmas")?;
         let store = Self {
             conn: Mutex::new(conn),
         };
@@ -124,17 +139,21 @@ impl SqliteStore {
     }
 
     /// Пакетная проверка `is_seen` за один проход по списку.
+    ///
+    /// ADR-13: один `prepare_cached` + цикл вместо `prepare` на каждую строку
+    /// (замер: 1000 строк 7.34 мс → ~2 мс); сам цикл остаётся, т.к. дедуп по
+    /// паре `(id, price)` — точечные SELECT'ы, а IN-список с 2N параметрами
+    /// SQLite строит не быстрее.
     pub fn is_seen_batch(&self, listings: &[Listing]) -> Result<Vec<bool>> {
         let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT COUNT(*) FROM seen WHERE id = ?1 AND price = ?2")
+            .context("prepare is_seen_batch")?;
         let mut out = Vec::with_capacity(listings.len());
         for listing in listings {
             let price = listing.price.unwrap_or(0).to_string();
-            let n: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM seen WHERE id = ?1 AND price = ?2",
-                    rusqlite::params![listing.id, price],
-                    |r| r.get(0),
-                )
+            let n: i64 = stmt
+                .query_row(rusqlite::params![listing.id, price], |r| r.get(0))
                 .unwrap_or(0);
             out.push(n > 0);
         }
@@ -143,7 +162,7 @@ impl SqliteStore {
 
     /// Пометить объявление просмотренным.
     pub fn mark_seen(&self, listing: &Listing) -> Result<()> {
-        let price = listing.price.unwrap_or(0);
+        let price = price_sql(listing.price.unwrap_or(0));
         self.lock()
             .execute(
                 "INSERT OR IGNORE INTO seen (id, price, url, first_seen) VALUES (?1, ?2, ?3, ?4)",
@@ -158,7 +177,7 @@ impl SqliteStore {
         let mut conn = self.lock();
         let tx = conn.transaction().context("begin mark_seen_batch")?;
         for listing in listings {
-            let price = listing.price.unwrap_or(0);
+            let price = price_sql(listing.price.unwrap_or(0));
             tx.execute(
                 "INSERT OR IGNORE INTO seen (id, price, url, first_seen) VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![listing.id, price, listing.url(), now_ts()],
@@ -185,9 +204,39 @@ impl SqliteStore {
                 "INSERT INTO prices (id, price, changed_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(id) DO UPDATE SET price = excluded.price,
                                              changed_at = excluded.changed_at",
-                rusqlite::params![id, i64::try_from(price).unwrap_or(0), now_ts()],
+                rusqlite::params![id, price_sql(price), now_ts()],
             )
             .context("upsert price")?;
+        Ok(())
+    }
+
+    /// Записать цены пачкой одной транзакцией (upsert).
+    ///
+    /// ADR-13: вместо N авто-коммитов по одному `set_price` (13.55 мс на 1000
+    /// строк) — одна транзакция + `prepare_cached` (≈0.82–0.86 мс, ×16).
+    /// Пары с `None`-ценой вызывающий отфильтровывает: `changed_at` и цена
+    /// NOT NULL, а «не указана» цену фиксировать нечем.
+    pub fn set_prices(&self, updates: &[(&str, u64)]) -> Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction().context("begin set_prices")?;
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "INSERT INTO prices (id, price, changed_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(id) DO UPDATE SET price = excluded.price,
+                                                 changed_at = excluded.changed_at",
+                )
+                .context("prepare set_prices")?;
+            let now = now_ts();
+            for (id, price) in updates {
+                stmt.execute(rusqlite::params![id, price_sql(*price), now])
+                    .context("upsert price batch")?;
+            }
+        }
+        tx.commit().context("commit set_prices")?;
         Ok(())
     }
 
@@ -268,8 +317,10 @@ impl SqliteStore {
     /// In-memory БД (для интеграционных тестов и `--once` без диска).
     pub fn open_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().context("open in-memory sqlite")?;
-        conn.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA foreign_keys=ON;")
-            .context("set pragmas")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=MEMORY; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
+        )
+        .context("set pragmas")?;
         let store = Self {
             conn: Mutex::new(conn),
         };
@@ -328,5 +379,59 @@ mod tests {
         }
         let s = SqliteStore::open(&p).unwrap();
         assert!(s.seen_count().is_ok());
+    }
+
+    /// ADR-13: батч `set_prices` == тот же результат, что N одиночных
+    /// `set_price`, но одной транзакцией.
+    #[test]
+    fn set_prices_batch_matches_singles() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("t.db")).unwrap();
+        // Пустой батч — no-op, не ошибка.
+        store.set_prices(&[]).unwrap();
+
+        store
+            .set_prices(&[("1", 100), ("2", 200), ("3", 300)])
+            .unwrap();
+        for (id, price) in [("1", 100), ("2", 200), ("3", 300)] {
+            assert_eq!(store.last_price(id).unwrap(), Some(price), "upsert {id}");
+        }
+
+        // Повторное обновление тех же id (upsert, не дубли).
+        store.set_prices(&[("1", 90), ("3", 250)]).unwrap();
+        assert_eq!(store.last_price("1").unwrap(), Some(90));
+        assert_eq!(store.last_price("3").unwrap(), Some(250));
+        assert_eq!(store.last_price("2").unwrap(), Some(200));
+    }
+
+    /// Пара «одиночный vs батч» — одинаковое конечное состояние.
+    #[test]
+    fn set_prices_batch_equivalent_to_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = SqliteStore::open(&dir.path().join("a.db")).unwrap();
+        let b = SqliteStore::open(&dir.path().join("b.db")).unwrap();
+        for (id, price) in [("x", 10), ("y", 20), ("z", 30)] {
+            a.set_price(id, price).unwrap();
+        }
+        b.set_prices(&[("x", 10), ("y", 20), ("z", 30)]).unwrap();
+        assert_eq!(a.last_price("x").unwrap(), b.last_price("x").unwrap());
+        assert_eq!(a.last_price("y").unwrap(), b.last_price("y").unwrap());
+        assert_eq!(a.last_price("z").unwrap(), b.last_price("z").unwrap());
+    }
+
+    /// Прагмы ADR-13 реально выставлены на открытой БД.
+    #[test]
+    fn pragmas_are_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("t.db")).unwrap();
+        let conn = store.lock();
+        let synchronous: i64 = conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(synchronous, 1, "NORMAL == 1");
+        let busy: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(busy, 5000, "busy_timeout 5s");
     }
 }

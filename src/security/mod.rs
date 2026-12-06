@@ -4,8 +4,6 @@
 //! значений токенов/прокси). Здесь — типизированный [`Redactor`], который
 //! вызывается в каждой точке логирования, где появляется пользовательский текст.
 
-use std::sync::Arc;
-
 use crate::dto::AppConfig;
 /// Редактор секретов в тексте.
 ///
@@ -103,9 +101,6 @@ impl AsStrOpt for String {
         (!v.is_empty()).then_some(v)
     }
 }
-
-/// Псевдоним для совместного владения в провайдерах.
-pub type SharedRedactor = Arc<Redactor>;
 
 #[cfg(test)]
 mod tests {

@@ -183,7 +183,7 @@ impl Extractor for V2HtmlExtractor {
         ExtractorKind::V2Html
     }
     fn extract(&self, page: &FetchedPage) -> Result<Vec<Listing>, ExtractError> {
-        if let Some(body) = &page.body {
+        if let Some(body) = page.json() {
             if let Some(text) = body.as_str() {
                 if let Ok(listings) = extract_state(text) {
                     return Ok(listings);
@@ -197,6 +197,10 @@ impl Extractor for V2HtmlExtractor {
 
 impl V2HtmlExtractor {
     /// Декодировать JS-строку (публично для тестов/диагностики).
+    ///
+    /// ADR-18 group 2: сохранено как публичная поверхность библиотеки —
+    /// внешний потребитель может декодировать литералы без запуска
+    /// полного `state()`.
     #[must_use]
     pub fn decode_string(raw: &str) -> Option<String> {
         decode_js_string(raw)
@@ -215,6 +219,24 @@ impl V2HtmlExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-18 group 2: `decode_string` сохраняется как публичный хелпер
+    /// библиотеки. Тест фиксирует и доступность наружу, и поведение.
+    #[test]
+    fn decode_string_is_public_and_decodes_escapes() {
+        let raw = r#"line\nnext\"quoted\"slash\/"#;
+        let decoded = V2HtmlExtractor::decode_string(raw).expect("decodes");
+        assert_eq!(decoded, "line\nnext\"quoted\"slash/");
+    }
+
+    /// Висячий обратный слеш в конце — единственный `None` пути декодирования
+    /// (`chars.next()` после `\` не находит символ), плюс битый `\uXXXX`.
+    #[test]
+    fn decode_string_rejects_unterminated() {
+        assert_eq!(V2HtmlExtractor::decode_string("trailing\\"), None);
+        assert_eq!(V2HtmlExtractor::decode_string("bad \\uZZZZ hex"), None);
+    }
+
     #[test]
     fn finds_state_script_tag() {
         let html = r#"<html><body>

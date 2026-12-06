@@ -134,12 +134,7 @@ impl FixtureFetcher {
         } else {
             raw_page()
         };
-        Ok(FetchedPage {
-            url: url.to_owned(),
-            status: 200,
-            body: sonic_rs::from_str(&raw).ok(),
-            raw_body: raw.into_bytes(),
-        })
+        Ok(FetchedPage::from_bytes(url.to_owned(), raw.into_bytes()))
     }
 }
 

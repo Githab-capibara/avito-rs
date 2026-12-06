@@ -1,6 +1,6 @@
 //! CSV-экспорт: порт `parser/export/excel.py` в части формирования строк.
 
-use std::io::Write as _;
+use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -33,13 +33,17 @@ impl CsvExporter {
                     .with_context(|| format!("create out dir {}", parent.display()))?;
             }
         }
-        let mut f = std::fs::OpenOptions::new()
+        let f = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(&self.path)
             .with_context(|| format!("create {}", self.path.display()))?;
-        f.write_all(format!("{}\n", csv_header_line()).as_bytes())
+        let mut f = BufWriter::new(f);
+        writeln!(f, "{}", csv_header_line())
+            .with_context(|| format!("write header to {}", self.path.display()))?;
+        // Явный flush: потеря ошибки в `Drop` BufWriter недопустима.
+        f.flush()
             .with_context(|| format!("write header to {}", self.path.display()))?;
         Ok(())
     }
@@ -51,14 +55,19 @@ impl super::ResultExporter for CsvExporter {
             return Ok(());
         }
         self.ensure_header()?;
-        let mut f = std::fs::OpenOptions::new()
+        let f = std::fs::OpenOptions::new()
             .append(true)
             .open(&self.path)
             .with_context(|| format!("append to {}", self.path.display()))?;
+        // Фаза 5: буфер вместо `write_all` на строку — один syscall на ~8 КБ
+        // (≈40 строк) вместо одного на строку.
+        let mut f = BufWriter::new(f);
         for ad in ads {
-            f.write_all(format!("{}\n", csv_row(ad)).as_bytes())
+            writeln!(f, "{}", csv_row(ad))
                 .with_context(|| format!("write row to {}", self.path.display()))?;
         }
+        f.flush()
+            .with_context(|| format!("write rows to {}", self.path.display()))?;
         Ok(())
     }
 
@@ -197,6 +206,29 @@ mod tests {
         let path = dir.path().join("none.csv");
         CsvExporter::new(&path).save(&[]).unwrap();
         assert!(!path.exists());
+    }
+
+    /// Фаза 5: буферизованная запись не теряет строки (явный flush) на
+    /// объёме, заметно большем ёмкости буфера (200 строк).
+    #[test]
+    fn buffered_save_flushes_every_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.csv");
+        let exp = CsvExporter::new(&path);
+        let ads: Vec<Listing> = (0..200)
+            .map(|i| Listing {
+                id: format!("{i}"),
+                title: Some(format!("t{i}")),
+                price: Some(i),
+                ..Listing::default()
+            })
+            .collect();
+        exp.save(&ads).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 201, "заголовок + 200 строк");
+        assert_eq!(lines[0], csv_header_line());
+        assert_eq!(lines[200].split(',').next(), Some("199"));
     }
 
     #[test]

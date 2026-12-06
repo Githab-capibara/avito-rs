@@ -19,6 +19,11 @@ use avito_rs::security::Redactor;
 use avito_rs::storage::SqliteStore;
 use clap::{Parser, Subcommand};
 
+/// Воркеров tokio-рантайма. Целевой ПК — i7-6820HQ, 4 физических ядра;
+/// дефолт tokio = числу логических CPU (8) даёт oversubscribe на CPU-участках
+/// (парсинг/экспорт) без выигрыша на сетевом ожидании.
+const WORKER_THREADS: usize = 4;
+
 /// CLI.
 #[derive(Debug, Parser)]
 #[command(
@@ -179,28 +184,44 @@ fn status(path: &std::path::Path) -> Result<()> {
 #[cfg(feature = "api")]
 fn serve(path: std::path::PathBuf, bind: String) -> Result<()> {
     let cfg = load_config(&path)?;
-    observability::init_logging(&cfg.observability)?;
+    let _otel = observability::init_logging(&cfg.observability)?;
+    if let Err(e) = crate::observability::cleanup::clean_old_logs(
+        &cfg.observability.log_dir,
+        cfg.observability.log_keep_days,
+        cfg.observability.log_max_files,
+    ) {
+        tracing::debug!("log cleanup skipped: {e}");
+    }
     let metrics = Arc::new(Metrics::default());
     let state = Arc::new(api::server::ApiState::new(
         Arc::new(cfg.clone()),
         Arc::clone(&metrics),
     ));
     let key = cfg.security.api_key.clone();
-    let router = api::server::router(state, key);
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(WORKER_THREADS)
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(&bind)
-            .await
-            .with_context(|| format!("bind {bind}"))?;
+        // ADR-14: actix-web 1:1 вместо axum — те же 6 маршрутов, те же коды.
+        let server = actix_web::HttpServer::new(move || {
+            actix_web::App::new()
+                .app_data(actix_web::web::Data::from(state.clone()))
+                .app_data(actix_web::web::Data::new(api::server::ApiKey::new(
+                    key.clone(),
+                )))
+                .configure(api::server::config)
+        })
+        .bind(&bind)
+        .with_context(|| format!("bind {bind}"))?
+        .run();
+        let handle = server.handle();
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            handle.stop(true).await;
+        });
         tracing::info!("api listening on {bind}");
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-            .context("api server")?;
+        server.await.context("api server")?;
         Ok(())
     })
 }
@@ -212,7 +233,17 @@ fn run(path: std::path::PathBuf, once: bool) -> Result<()> {
         cfg.one_shot = true;
         cfg.pages_per_url = cfg.pages_per_url.max(1);
     }
-    observability::init_logging(&cfg.observability)?;
+    let _otel = observability::init_logging(&cfg.observability)?;
+
+    // Ключи log_dir/log_keep_days/log_max_files были мёртвыми: ротация
+    // существовала, но не вызывалась (Фаза 3 плана).
+    if let Err(e) = crate::observability::cleanup::clean_old_logs(
+        &cfg.observability.log_dir,
+        cfg.observability.log_keep_days,
+        cfg.observability.log_max_files,
+    ) {
+        tracing::debug!("log cleanup skipped: {e}");
+    }
 
     if cfg.urls.is_empty() {
         anyhow::bail!(
@@ -222,6 +253,7 @@ fn run(path: std::path::PathBuf, once: bool) -> Result<()> {
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(WORKER_THREADS)
         .enable_all()
         .build()?;
     runtime.block_on(monitor_main(cfg, path))
@@ -256,7 +288,11 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
     let metrics = Arc::new(Metrics::new());
     let store = Arc::new(SqliteStore::open(&cfg.db_path)?);
     let exporter: Arc<dyn exporters::ResultExporter> = build_exporter(&cfg)?;
-    let fetcher = Arc::new(AvitoClient::new(Arc::clone(&cfg), Arc::clone(&redactor))?);
+    let fetcher = Arc::new(AvitoClient::new(
+        Arc::clone(&cfg),
+        Arc::clone(&redactor),
+        Arc::clone(&metrics),
+    )?);
     fetcher.load_cookies().await?;
 
     tracing::info!(
@@ -287,18 +323,22 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
     let notify = {
         let tg = Arc::clone(&tg);
         let vk = Arc::clone(&vk);
+        let metrics = Arc::clone(&metrics);
         move |n: &avito_rs::dto::Notification| {
             let body = n.body.clone();
             let tg = Arc::clone(&tg);
             let vk = Arc::clone(&vk);
+            let metrics = Arc::clone(&metrics);
             tokio::spawn(async move {
                 if let Some(t) = tg.as_ref() {
                     if let Err(e) = t.send_text(&body).await {
+                        metrics.inc_notify_errors();
                         tracing::warn!("telegram notify failed: {e}");
                     }
                 }
                 if let Some(v) = vk.as_ref() {
                     if let Err(e) = v.send_text(&body).await {
+                        metrics.inc_notify_errors();
                         tracing::warn!("vk notify failed: {e}");
                     }
                 }
@@ -316,12 +356,15 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
 
     let n = Arc::new(notify);
     let n_first = Arc::clone(&n);
+    let n_forever = Arc::clone(&n);
     let report = monitor.run_once(move |x| n_first(x)).await;
     store.finish_run(run_id, report.pages, report.new_ads, report.errors)?;
     tracing::info!(?report, metrics = ?metrics.snapshot(), "cycle finished");
 
     if !cfg.one_shot {
-        monitor.run_forever(move |x| n(x), shutdown_rx).await;
+        monitor
+            .run_forever(move |x| n_forever(x), shutdown_rx)
+            .await;
     }
 
     signal_task.abort();

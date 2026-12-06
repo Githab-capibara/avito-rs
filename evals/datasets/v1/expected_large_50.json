@@ -1,0 +1,290 @@
+[
+  {
+    "id": "900000000",
+    "is_promotion": true,
+    "price": 40000,
+    "title": "iPhone 0 128GB черный, идел"
+  },
+  {
+    "id": "900000001",
+    "is_promotion": false,
+    "price": 40001,
+    "title": "iPhone 1 128GB черный, идел"
+  },
+  {
+    "id": "900000002",
+    "is_promotion": false,
+    "price": 40002,
+    "title": "iPhone 2 128GB черный, идел"
+  },
+  {
+    "id": "900000003",
+    "is_promotion": false,
+    "price": 40003,
+    "title": "iPhone 3 128GB черный, идел"
+  },
+  {
+    "id": "900000004",
+    "is_promotion": false,
+    "price": 40004,
+    "title": "iPhone 4 128GB черный, идел"
+  },
+  {
+    "id": "900000005",
+    "is_promotion": false,
+    "price": 40005,
+    "title": "iPhone 5 128GB черный, идел"
+  },
+  {
+    "id": "900000006",
+    "is_promotion": false,
+    "price": 40006,
+    "title": "iPhone 6 128GB черный, идел"
+  },
+  {
+    "id": "900000007",
+    "is_promotion": true,
+    "price": 40007,
+    "title": "iPhone 7 128GB черный, идел"
+  },
+  {
+    "id": "900000008",
+    "is_promotion": false,
+    "price": 40008,
+    "title": "iPhone 8 128GB черный, идел"
+  },
+  {
+    "id": "900000009",
+    "is_promotion": false,
+    "price": 40009,
+    "title": "iPhone 9 128GB черный, идел"
+  },
+  {
+    "id": "900000010",
+    "is_promotion": false,
+    "price": 40010,
+    "title": "iPhone 10 128GB черный, идел"
+  },
+  {
+    "id": "900000011",
+    "is_promotion": false,
+    "price": 40011,
+    "title": "iPhone 11 128GB черный, идел"
+  },
+  {
+    "id": "900000012",
+    "is_promotion": false,
+    "price": 40012,
+    "title": "iPhone 12 128GB черный, идел"
+  },
+  {
+    "id": "900000013",
+    "is_promotion": false,
+    "price": 40013,
+    "title": "iPhone 13 128GB черный, идел"
+  },
+  {
+    "id": "900000014",
+    "is_promotion": true,
+    "price": 40014,
+    "title": "iPhone 14 128GB черный, идел"
+  },
+  {
+    "id": "900000015",
+    "is_promotion": false,
+    "price": 40015,
+    "title": "iPhone 15 128GB черный, идел"
+  },
+  {
+    "id": "900000016",
+    "is_promotion": false,
+    "price": 40016,
+    "title": "iPhone 16 128GB черный, идел"
+  },
+  {
+    "id": "900000017",
+    "is_promotion": false,
+    "price": 40017,
+    "title": "iPhone 17 128GB черный, идел"
+  },
+  {
+    "id": "900000018",
+    "is_promotion": false,
+    "price": 40018,
+    "title": "iPhone 18 128GB черный, идел"
+  },
+  {
+    "id": "900000019",
+    "is_promotion": false,
+    "price": 40019,
+    "title": "iPhone 19 128GB черный, идел"
+  },
+  {
+    "id": "900000020",
+    "is_promotion": false,
+    "price": 40020,
+    "title": "iPhone 20 128GB черный, идел"
+  },
+  {
+    "id": "900000021",
+    "is_promotion": true,
+    "price": 40021,
+    "title": "iPhone 21 128GB черный, идел"
+  },
+  {
+    "id": "900000022",
+    "is_promotion": false,
+    "price": 40022,
+    "title": "iPhone 22 128GB черный, идел"
+  },
+  {
+    "id": "900000023",
+    "is_promotion": false,
+    "price": 40023,
+    "title": "iPhone 23 128GB черный, идел"
+  },
+  {
+    "id": "900000024",
+    "is_promotion": false,
+    "price": 40024,
+    "title": "iPhone 24 128GB черный, идел"
+  },
+  {
+    "id": "900000025",
+    "is_promotion": false,
+    "price": 40025,
+    "title": "iPhone 25 128GB черный, идел"
+  },
+  {
+    "id": "900000026",
+    "is_promotion": false,
+    "price": 40026,
+    "title": "iPhone 26 128GB черный, идел"
+  },
+  {
+    "id": "900000027",
+    "is_promotion": false,
+    "price": 40027,
+    "title": "iPhone 27 128GB черный, идел"
+  },
+  {
+    "id": "900000028",
+    "is_promotion": true,
+    "price": 40028,
+    "title": "iPhone 28 128GB черный, идел"
+  },
+  {
+    "id": "900000029",
+    "is_promotion": false,
+    "price": 40029,
+    "title": "iPhone 29 128GB черный, идел"
+  },
+  {
+    "id": "900000030",
+    "is_promotion": false,
+    "price": 40030,
+    "title": "iPhone 30 128GB черный, идел"
+  },
+  {
+    "id": "900000031",
+    "is_promotion": false,
+    "price": 40031,
+    "title": "iPhone 31 128GB черный, идел"
+  },
+  {
+    "id": "900000032",
+    "is_promotion": false,
+    "price": 40032,
+    "title": "iPhone 32 128GB черный, идел"
+  },
+  {
+    "id": "900000033",
+    "is_promotion": false,
+    "price": 40033,
+    "title": "iPhone 33 128GB черный, идел"
+  },
+  {
+    "id": "900000034",
+    "is_promotion": false,
+    "price": 40034,
+    "title": "iPhone 34 128GB черный, идел"
+  },
+  {
+    "id": "900000035",
+    "is_promotion": true,
+    "price": 40035,
+    "title": "iPhone 35 128GB черный, идел"
+  },
+  {
+    "id": "900000036",
+    "is_promotion": false,
+    "price": 40036,
+    "title": "iPhone 36 128GB черный, идел"
+  },
+  {
+    "id": "900000037",
+    "is_promotion": false,
+    "price": 40037,
+    "title": "iPhone 37 128GB черный, идел"
+  },
+  {
+    "id": "900000038",
+    "is_promotion": false,
+    "price": 40038,
+    "title": "iPhone 38 128GB черный, идел"
+  },
+  {
+    "id": "900000039",
+    "is_promotion": false,
+    "price": 40039,
+    "title": "iPhone 39 128GB черный, идел"
+  },
+  {
+    "id": "900000040",
+    "is_promotion": false,
+    "price": 40040,
+    "title": "iPhone 40 128GB черный, идел"
+  },
+  {
+    "id": "900000041",
+    "is_promotion": false,
+    "price": 40041,
+    "title": "iPhone 41 128GB черный, идел"
+  },
+  {
+    "id": "900000042",
+    "is_promotion": true,
+    "price": 40042,
+    "title": "iPhone 42 128GB черный, идел"
+  },
+  {
+    "id": "900000043",
+    "is_promotion": false,
+    "price": 40043,
+    "title": "iPhone 43 128GB черный, идел"
+  },
+  {
+    "id": "900000044",
+    "is_promotion": false,
+    "price": 40044,
+    "title": "iPhone 44 128GB черный, идел"
+  },
+  {
+    "id": "900000045",
+    "is_promotion": false,
+    "price": 40045,
+    "title": "iPhone 45 128GB черный, идел"
+  },
+  {
+    "id": "900000046",
+    "is_promotion": false,
+    "price": 40046,
+    "title": "iPhone 46 128GB черный, идел"
+  },
+  {
+    "id": "900000047",
+    "is_promotion": false,
+    "price": 40047,
+    "title": "iPhone 47 128GB черный, идел"
+  }
+]

@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use super::backoff::Backoff;
 use crate::dto::{AppConfig, Notification};
 use crate::security::Redactor;
+use sonic_rs::JsonValueTrait;
 use wreq::{Client, Proxy};
 
 /// Базовый URL Bot API.
@@ -151,7 +152,7 @@ impl TelegramNotifier {
         if !self.only_text {
             if let Some(url) = &n.image_url {
                 let direct = format!("{API_BASE}/bot{}/sendPhoto", self.token);
-                let body = serde_json::json!({
+                let body = sonic_rs::json!({
                     "chat_id": chat_id,
                     "photo": url,
                     "caption": text,
@@ -192,7 +193,7 @@ impl TelegramNotifier {
     /// Отправить сообщение в один чат.
     pub async fn send(&self, chat_id: i64, text: &str) -> Result<()> {
         let url = format!("{API_BASE}/bot{}/sendMessage", self.token);
-        let body = serde_json::json!({
+        let body = sonic_rs::json!({
             "chat_id": chat_id,
             "text": text,
             "parse_mode": "MarkdownV2",
@@ -214,10 +215,13 @@ impl TelegramNotifier {
                 });
             match res {
                 Ok(r) if r.status().is_success() => {
-                    let payload: serde_json::Value = r
-                        .json()
-                        .await
-                        .map_err(|e| anyhow::anyhow!("tg body: {e}"))?;
+                    let payload: sonic_rs::Value = {
+                        let bytes = r
+                            .bytes()
+                            .await
+                            .map_err(|e| anyhow::anyhow!("tg body: {e}"))?;
+                        sonic_rs::from_slice(&bytes).map_err(|e| anyhow::anyhow!("tg body: {e}"))?
+                    };
                     if payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
                         return Ok(());
                     }

@@ -2,22 +2,26 @@
 //!
 //! Всё остальное — чистые функции и хранилище. Фетчер отдаёт распарсенный
 //! ответ и сырые байты; решение «как получать данные» (режим, прокси, cookies)
-//! спрятано в [`AvitoClient`] за трейтом [`PageFetcher`].
+//! спрятано в [`avito::AvitoClient`] за трейтом [`PageFetcher`].
 
 pub mod avito;
 pub mod backoff;
 pub mod telegram;
 pub mod vk;
 
-/// Ответ fetcher'а: распарсенный JSON (если есть) + сырые байты для fallback.
+/// Ответ fetcher'а: сырые байты + лениво разобранный JSON (ADR-12).
+///
+/// Тело больше не парсится eagerly: экстрактор читает страницу одним
+/// типизированным проходом из `raw_body`, а `json()` парсит по требованию
+/// (карточка в enrich, fallback в экстракторах) — один раз и с кэшем.
 #[derive(Debug, Clone)]
 pub struct FetchedPage {
     /// Запрошенный URL.
     pub url: String,
     /// HTTP-статус.
     pub status: u16,
-    /// JSON-тело, если ответ провайдера его отдал (mobile API / конвертер).
-    pub body: Option<sonic_rs::Value>,
+    /// JSON-тело, разобранное при первом обращении к [`Self::json`].
+    pub body: std::sync::OnceLock<Option<sonic_rs::Value>>,
     /// Сырые байты ответа.
     pub raw_body: Vec<u8>,
 }
@@ -29,25 +33,21 @@ impl FetchedPage {
         String::from_utf8_lossy(&self.raw_body).into_owned()
     }
 
-    /// Хелпер для тестов: JSON-ответ.
+    /// Ленивый разбор тела как JSON (кэшируется; `None` — тело не JSON).
     #[must_use]
-    pub fn from_json(url: &str, body: sonic_rs::Value) -> Self {
-        let raw = body.to_string().into_bytes();
-        Self {
-            url: url.to_owned(),
-            status: 200,
-            body: Some(body),
-            raw_body: raw,
-        }
+    pub fn json(&self) -> Option<&sonic_rs::Value> {
+        self.body
+            .get_or_init(|| sonic_rs::from_slice(&self.raw_body).ok())
+            .as_ref()
     }
 
-    /// Хелпер для тестов: сырые байты.
+    /// Хелпер: сырые байты (JSON разберётся лениво при [`Self::json`]).
     #[must_use]
-    pub fn from_bytes(url: &str, raw: Vec<u8>) -> Self {
+    pub fn from_bytes(url: impl Into<String>, raw: Vec<u8>) -> Self {
         Self {
-            url: url.to_owned(),
+            url: url.into(),
             status: 200,
-            body: sonic_rs::from_slice(&raw).ok(),
+            body: std::sync::OnceLock::new(),
             raw_body: raw,
         }
     }

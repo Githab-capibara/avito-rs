@@ -10,12 +10,7 @@ use avito_rs::providers::FetchedPage;
 
 /// Собрать `FetchedPage` из JSON-строки.
 fn page_from_json(raw: &str) -> FetchedPage {
-    FetchedPage {
-        url: "https://www.avito.ru/test".to_owned(),
-        status: 200,
-        body: sonic_rs::from_str(raw).ok(),
-        raw_body: raw.as_bytes().to_vec(),
-    }
+    FetchedPage::from_bytes("https://www.avito.ru/test", raw.as_bytes().to_vec())
 }
 
 #[tokio::test]
@@ -71,12 +66,10 @@ async fn items_of_wrong_type_is_no_items() {
 
 #[test]
 fn missing_body_is_no_json() {
-    let page = FetchedPage {
-        url: "https://www.avito.ru/x".to_owned(),
-        status: 200,
-        body: None,
-        raw_body: b"<html>captcha</html>".to_vec(),
-    };
+    let page = FetchedPage::from_bytes(
+        "https://www.avito.ru/x".to_owned(),
+        b"<html>captcha</html>".to_vec(),
+    );
     let err = active(ExtractorKind::V1Json).extract(&page).unwrap_err();
     assert!(matches!(err, ExtractError::NoJson), "got {err:?}");
 }
@@ -99,12 +92,10 @@ async fn no_items_key_is_no_items() {
 
 #[tokio::test]
 async fn html_payload_without_json_is_no_json() {
-    let page = FetchedPage {
-        url: "https://www.avito.ru/x".to_owned(),
-        status: 200,
-        body: None,
-        raw_body: b"<html><body>blocked</body></html>".to_vec(),
-    };
+    let page = FetchedPage::from_bytes(
+        "https://www.avito.ru/x".to_owned(),
+        b"<html><body>blocked</body></html>".to_vec(),
+    );
     let err = active(ExtractorKind::V1Json).extract(&page).unwrap_err();
     assert!(matches!(err, ExtractError::NoJson), "got {err:?}");
 }
@@ -112,12 +103,10 @@ async fn html_payload_without_json_is_no_json() {
 #[tokio::test]
 async fn v2_extractor_reports_no_json() {
     // v2 без feature html-fallback: на пустом HTML честно NoJson.
-    let page = FetchedPage {
-        url: "https://www.avito.ru/x".to_owned(),
-        status: 200,
-        body: None,
-        raw_body: b"<html><body>no state script</body></html>".to_vec(),
-    };
+    let page = FetchedPage::from_bytes(
+        "https://www.avito.ru/x".to_owned(),
+        b"<html><body>no state script</body></html>".to_vec(),
+    );
     let result = active(ExtractorKind::V2Html).extract(&page);
     assert!(
         matches!(result.unwrap_err(), ExtractError::NoJson),
@@ -151,12 +140,10 @@ async fn filters_run_on_extracted_ads() {
 #[tokio::test]
 async fn v2_extractor_falls_back_or_extracts() {
     // v2 без feature html-fallback: NoJson, с feature — тоже NoJson на HTML без скрипта
-    let page = FetchedPage {
-        url: "https://www.avito.ru/x".to_owned(),
-        status: 200,
-        body: None,
-        raw_body: b"<html><body>no state script</body></html>".to_vec(),
-    };
+    let page = FetchedPage::from_bytes(
+        "https://www.avito.ru/x".to_owned(),
+        b"<html><body>no state script</body></html>".to_vec(),
+    );
     let result = active(ExtractorKind::V2Html).extract(&page);
     assert!(result.is_err(), "v2 on headerless html must fail cleanly");
     assert!(matches!(result.unwrap_err(), ExtractError::NoJson));

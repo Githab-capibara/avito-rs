@@ -55,6 +55,10 @@ log_level = "info"         # trace|debug|info|warn|error
 log_dir = "logs"
 log_keep_days = 7
 log_max_files = 20
+# OTLP (OpenTelemetry) — работает только в сборке с фичей `otel`
+# (cargo build --features otel). Пусто = выключено.
+otel_endpoint = ""            # http://collector:4317 (gRPC) или http://collector:4318 (HTTP)
+otel_metrics_interval_s = 15  # период отправки метрик
 
 [security]
 api_key = ""               # пусто = API без авторизации (dev only)

@@ -20,17 +20,33 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use wreq::header::{HeaderMap, HeaderValue, ACCEPT, COOKIE, USER_AGENT};
 use wreq::{Client, Proxy};
+use wreq_util::{Emulation, Platform, Profile};
 
 use super::backoff::{Backoff, TokenBucket};
 use super::{BlockReason, FetchedPage, PageFetcher, TargetKind};
 use crate::dto::{AppConfig, FetchMode};
 use crate::security::Redactor;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Мобильный API: карточка объявления.
 const ITEM_API_BASE: &str = "https://m.avito.ru/api/1/card/items";
 
 /// Мобильный API: каталог.
 const SEARCH_API_BASE: &str = "https://m.avito.ru/api/9/items";
+
+/// User-Agent клиента (порт дефолта оригинала `HttpClient._build_client`).
+///
+/// ADR-15: профиль эмуляции согласован с этой строкой — тест
+/// `emulation_matches_user_agent` проверяет оба факта вместе.
+const USER_AGENT_STRING: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
+     (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+/// Профиль TLS/JA3/JA4-эмуляции (ADR-15): Chrome 131 — версия из
+/// [`USER_AGENT_STRING`].
+const EMULATION_PROFILE: Profile = Profile::Chrome131;
+
+/// Платформа эмуляции (ADR-15): Android — из [`USER_AGENT_STRING`].
+const EMULATION_PLATFORM: Platform = Platform::Android;
 
 /// Заголовки запросов (порт дефолтов `HttpClient._build_client`).
 fn headers() -> HeaderMap {
@@ -40,14 +56,24 @@ fn headers() -> HeaderMap {
         "accept-language",
         HeaderValue::from_static("ru-RU,ru;q=0.9"),
     );
-    h.insert(
-        USER_AGENT,
-        HeaderValue::from_static(
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
-             (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-        ),
-    );
+    h.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STRING));
     h
+}
+
+/// Профиль эмуляции фингерпринта (ADR-15).
+///
+/// Без `.emulation(...)` TLS/JA3/JA4-рукопожатие — BoringSSL-default, что и
+/// читает антибот Авито. Профили живут в `wreq-util` (`Emulation` +
+/// `Profile::Chrome100…154`), здесь берём согласованный с UA.
+///
+/// `headers(false)`: набор заголовков остаётся наш (см. [`headers`]) —
+/// меняем только рукопожатие, поведение HTTP-слоя не трогаем.
+fn emulation() -> Emulation {
+    Emulation::builder()
+        .profile(EMULATION_PROFILE)
+        .platform(EMULATION_PLATFORM)
+        .headers(false)
+        .build()
 }
 
 /// Клиент Авито за трейтом [`PageFetcher`].
@@ -61,6 +87,7 @@ pub struct AvitoClient {
     proxy_idx: AtomicUsize,
     cookies_path: Mutex<Option<PathBuf>>,
     own_cookies: Mutex<Option<String>>,
+    metrics: Arc<crate::observability::Metrics>,
 }
 
 impl std::fmt::Debug for AvitoClient {
@@ -74,8 +101,17 @@ impl std::fmt::Debug for AvitoClient {
 
 impl AvitoClient {
     /// Собрать клиента из конфига.
-    pub fn new(cfg: Arc<AppConfig>, redactor: Arc<Redactor>) -> Result<Self> {
+    ///
+    /// `metrics` нужен для счётчика блокировок (ADR-18): `report_block`
+    /// инкрементит `avito.blocks` и логирует причину ротации прокси.
+    pub fn new(
+        cfg: Arc<AppConfig>,
+        redactor: Arc<Redactor>,
+        metrics: Arc<crate::observability::Metrics>,
+    ) -> Result<Self> {
         let mut builder = Client::builder()
+            // ADR-15: эмуляция — первой, она перезаписывает TLS/H1/H2-опции.
+            .emulation(emulation())
             .timeout(Duration::from_secs(cfg.timeout_sec))
             .connect_timeout(Duration::from_secs(cfg.timeout_sec.min(15)))
             .cookie_store(true)
@@ -103,6 +139,7 @@ impl AvitoClient {
                 None
             }),
             own_cookies: Mutex::new(None),
+            metrics,
             cfg,
         })
     }
@@ -122,7 +159,7 @@ impl AvitoClient {
         }
         let raw = std::fs::read_to_string(&path)
             .with_context(|| format!("read cookies: {}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&raw).context("parse cookies json")?;
+        let value: sonic_rs::Value = sonic_rs::from_str(&raw).context("parse cookies json")?;
         let mut loaded = 0usize;
         let mut header = String::new();
         if let Some(cookies) = value.get("cookies").and_then(|c| c.as_object()) {
@@ -132,6 +169,7 @@ impl AvitoClient {
                     if !header.is_empty() {
                         header.push_str("; ");
                     }
+                    // FastStr разыменовывается в str — deref- coerción в push_str.
                     header.push_str(name);
                     header.push('=');
                     header.push_str(v);
@@ -196,10 +234,13 @@ impl AvitoClient {
             };
 
             if (200..300).contains(&status) {
+                // ADR-12: JSON здесь НЕ парсим. Экстрактор читает страницу
+                // одним типизированным проходом из `raw_body`; `FetchedPage::json`
+                // парсит лениво и только тем, кому действительно нужен `Value`.
                 return Ok(FetchedPage {
                     url: url.to_owned(),
                     status,
-                    body: serde_json::from_slice(&body).ok(),
+                    body: std::sync::OnceLock::new(),
                     raw_body: body,
                 });
             }
@@ -215,6 +256,7 @@ impl AvitoClient {
                 "avito status {status} (attempt {attempt}/{max_retries}), reason={reason:?}, url={redacted_url}"
             );
             if let Some(reason) = reason {
+                self.metrics.inc_blocks();
                 self.rotate_proxy_and_report(reason);
             }
             if bad_in_a_row >= self.cfg.block_threshold {
@@ -238,6 +280,8 @@ impl AvitoClient {
         let next = (self.proxy_idx.load(Ordering::Relaxed) + 1) % self.proxies.len();
         self.proxy_idx.store(next, Ordering::Relaxed);
         let mut builder = Client::builder()
+            // ADR-15: эмуляция переживает ротацию прокси (как и заголовки).
+            .emulation(emulation())
             .timeout(Duration::from_secs(self.cfg.timeout_sec))
             .connect_timeout(Duration::from_secs(self.cfg.timeout_sec.min(15)))
             .cookie_store(true)
@@ -302,6 +346,7 @@ impl PageFetcher for AvitoClient {
 
     async fn report_block(&self, reason: BlockReason) {
         tracing::warn!("block reported by caller: {reason}");
+        self.metrics.inc_blocks();
         self.rotate_proxy();
     }
 }
@@ -329,16 +374,25 @@ async fn convert_url(
         .timeout(Duration::from_secs(120))
         .build()
         .context("build url-converter client")?;
-    let response = client
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .body(serde_json::json!({ "url": source_url }).to_string())
-        .send()
-        .await
-        .with_context(|| format!("url-converter request: {}", redactor.redact(&url)))?
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|e| anyhow::anyhow!("url-converter body: {e}"))?;
+    let response = {
+        // ADR-15/план Фазы 4: ответ конвертера парсим sonic-rs, не serde_json —
+        // последний уходит из прод-зависимостей.
+        let res = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .body(sonic_rs::to_string(
+                &sonic_rs::json!({ "url": source_url }),
+            )?)
+            .send()
+            .await
+            .with_context(|| format!("url-converter request: {}", redactor.redact(&url)))?;
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| anyhow::anyhow!("url-converter body: {e}"))?;
+        sonic_rs::from_slice::<sonic_rs::Value>(&bytes)
+            .map_err(|e| anyhow::anyhow!("url-converter body: {e}"))?
+    };
 
     let api_url = response
         .get("api_url")
@@ -462,20 +516,19 @@ fn cache_path(cfg: &AppConfig) -> PathBuf {
 /// Прочитать кэш `{source_url: api_url}`.
 fn cache_get(path: &Path, key: &str) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let value: sonic_rs::Value = sonic_rs::from_str(&raw).ok()?;
     value.get(key).and_then(|v| v.as_str()).map(str::to_owned)
 }
 
 /// Записать кэш (ошибка записи не критична).
 fn cache_put(path: &Path, key: &str, value: &str) {
     let mut map: std::collections::HashMap<String, String> =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default())
-            .unwrap_or_default();
+        sonic_rs::from_str(&std::fs::read_to_string(path).unwrap_or_default()).unwrap_or_default();
     map.insert(key.to_owned(), value.to_owned());
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(text) = serde_json::to_string_pretty(&map) {
+    if let Ok(text) = sonic_rs::to_string_pretty(&map) {
         let _ = std::fs::write(path, text);
     }
 }
@@ -483,6 +536,31 @@ fn cache_put(path: &Path, key: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-15: UA и профиль эмуляции согласованы — версия Chrome и платформа.
+    #[test]
+    fn emulation_matches_user_agent() {
+        assert!(
+            USER_AGENT_STRING.contains("Chrome/131.0.0.0"),
+            "UA объявляет Chrome 131: {USER_AGENT_STRING}"
+        );
+        assert!(
+            USER_AGENT_STRING.contains("Android 14"),
+            "UA — мобильный Android: {USER_AGENT_STRING}"
+        );
+        assert_eq!(EMULATION_PROFILE, Profile::Chrome131);
+        assert_eq!(EMULATION_PLATFORM, Platform::Android);
+    }
+
+    /// ADR-15: клиент с применённой эмуляцией собирается (регрессия wiring'а).
+    #[test]
+    fn client_builds_with_emulation() {
+        let cfg = crate::dto::AppConfig::default();
+        let redactor = crate::security::Redactor::from_config(&cfg);
+        let metrics = Arc::new(crate::observability::Metrics::new());
+        let client = AvitoClient::new(Arc::new(cfg), Arc::new(redactor), metrics);
+        assert!(client.is_ok(), "клиент с эмуляцией должен собираться");
+    }
 
     #[test]
     fn paginate_appends_page() {
@@ -546,4 +624,28 @@ mod tests {
             Some("https://api/items")
         );
     }
+}
+
+/// Регрессия миграции на `sonic-rs` (ADR-09 → ADR-12): тело парсится
+/// `sonic_rs`, а `FetchedPage::json()` отдаёт `sonic_rs::Value` лениво.
+///
+/// Историческая справка для ADR-09: в sonic-rs ≤ 0.5.10
+/// `serde_json::from_slice::<sonic_rs::Value>` падал с
+/// «invalid type: newtype struct» — именно это ограничение заставило делать
+/// round-trip `to_string → from_str`. В 0.5.11 апстрим добавил
+/// `visit_newtype_struct` + `ValueBuilder`, и межформатный разбор снова
+/// работает. На него мы не опираемся (нативный sonic-путь быстрее и не
+/// создаёт двух представлений страницы), но фиксируем оба факта тестом.
+#[test]
+fn json_body_parses_with_sonic_and_interop_restored() {
+    let raw = br#"{"result":{"catalog":{"items":[{"id":1,"title":"iPhone 13"}]}}}"#;
+    let sonic: Option<sonic_rs::Value> = sonic_rs::from_slice(raw).ok();
+    assert!(sonic.is_some(), "sonic must parse");
+    // sonic-rs 0.5.11: межоп с serde восстановлен (см. doc теста)
+    assert!(
+        serde_json::from_slice::<sonic_rs::Value>(raw).is_ok(),
+        "sonic-rs >= 0.5.11 снова реализует serde Deserialize"
+    );
+    let page = FetchedPage::from_bytes("http://x/api/9/items", raw.to_vec());
+    assert!(page.json().is_some(), "lazy json must parse on demand");
 }
