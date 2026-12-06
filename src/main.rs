@@ -288,7 +288,11 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
     let metrics = Arc::new(Metrics::new());
     let store = Arc::new(SqliteStore::open(&cfg.db_path)?);
     let exporter: Arc<dyn exporters::ResultExporter> = build_exporter(&cfg)?;
-    let fetcher = Arc::new(AvitoClient::new(Arc::clone(&cfg), Arc::clone(&redactor))?);
+    let fetcher = Arc::new(AvitoClient::new(
+        Arc::clone(&cfg),
+        Arc::clone(&redactor),
+        Arc::clone(&metrics),
+    )?);
     fetcher.load_cookies().await?;
 
     tracing::info!(
@@ -319,18 +323,22 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
     let notify = {
         let tg = Arc::clone(&tg);
         let vk = Arc::clone(&vk);
+        let metrics = Arc::clone(&metrics);
         move |n: &avito_rs::dto::Notification| {
             let body = n.body.clone();
             let tg = Arc::clone(&tg);
             let vk = Arc::clone(&vk);
+            let metrics = Arc::clone(&metrics);
             tokio::spawn(async move {
                 if let Some(t) = tg.as_ref() {
                     if let Err(e) = t.send_text(&body).await {
+                        metrics.inc_notify_errors();
                         tracing::warn!("telegram notify failed: {e}");
                     }
                 }
                 if let Some(v) = vk.as_ref() {
                     if let Err(e) = v.send_text(&body).await {
+                        metrics.inc_notify_errors();
                         tracing::warn!("vk notify failed: {e}");
                     }
                 }
@@ -348,12 +356,15 @@ async fn monitor_main(cfg: AppConfig, config_path: std::path::PathBuf) -> Result
 
     let n = Arc::new(notify);
     let n_first = Arc::clone(&n);
+    let n_forever = Arc::clone(&n);
     let report = monitor.run_once(move |x| n_first(x)).await;
     store.finish_run(run_id, report.pages, report.new_ads, report.errors)?;
     tracing::info!(?report, metrics = ?metrics.snapshot(), "cycle finished");
 
     if !cfg.one_shot {
-        monitor.run_forever(move |x| n(x), shutdown_rx).await;
+        monitor
+            .run_forever(move |x| n_forever(x), shutdown_rx)
+            .await;
     }
 
     signal_task.abort();

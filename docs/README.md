@@ -26,6 +26,8 @@
 | [15](adr/15-wreq-emulation-reqwest-to-dev-deps.md) | Эмуляция JA3/JA4 в `wreq`; `reqwest` → dev-deps (Accepted) |
 | [16](adr/16-cpu-over-gpu.md) | Парсинг остаётся на CPU, GPU-офлоад отклонён (Rejected) |
 | [17](adr/17-phase5-hot-path-polish.md) | Фаза 5: однопроходные filters, буфер CSV, xlsx constant_memory (Accepted) |
+| [18](adr/18-remove-unused-public-surface.md) | Удаление неиспользуемой публичной поверхности без изменения поведения (Accepted) |
+| [19](adr/19-restore-metrics-counters.md) | Возврат счётчиков `notify_errors`/`blocks`, удалённых ADR-18 по ошибке (Accepted) |
 
 ## Связанные материалы
 

@@ -3,6 +3,8 @@
 [![crates.io](https://img.shields.io/badge/crates.io-pending-orange.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.98%2B-blue.svg)](https://www.rust-lang.org)
+[![CI](https://github.com/Githab-capibara/avito-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/Githab-capibara/avito-rs/actions/workflows/ci.yml)
+[![Repository](https://img.shields.io/badge/GitHub-Githab--capibara%2Favito--rs-181717?logo=github)](https://github.com/Githab-capibara/avito-rs)
 
 > Монитор объявлений Авито: фильтры, дедупликация по цене, уведомления в
 > Telegram/VK, экспорт CSV/XLSX. Порт Python-оригинала
@@ -19,7 +21,7 @@ src/
 ├── extractors/         вытаскивание Listing из ответа API (v1_json, v2_html)
 ├── application/        фильтры + цикл монитора (Monitor)
 ├── storage/            SQLite (rusqlite): dedup по (id, price)
-├── exporters/          CSV (feature xlsx — XLSX, те же 14 колонок оригинала)
+├── exporters/          CSV (12 колонок) + XLSX (feature xlsx, 14 колонок оригинала)
 ├── application/enrich.rs  обогащение: просмотры/описание из карточек
 ├── security/           Redactor: секреты не попадают в логи
 ├── observability/      tracing + метрики
@@ -64,6 +66,10 @@ TOML
 ./target/release/avito-rs serve --config config.toml --bind 127.0.0.1:8080   # REST API (нужен --features api)
 ```
 
+REST API (`serve`, feature `api`): `GET /status`, `GET /metrics`, `GET /urls` —
+открыты; `POST /start`, `POST /stop`, `PUT /urls` — требуют заголовок
+`x-api-key`, если в конфиге задан `[security] api_key` (иначе 401).
+
 ## Ключевые решения (ADR)
 | Решение | Почему | Где |
 |---------|--------|-----|
@@ -80,6 +86,8 @@ TOML
 | `actix-web` вместо `axum` | один HTTP-стек с `wreq`, поведение API 1:1, −25 крейтов в lock | [14](./docs/adr/14-actix-web-api.md) |
 | `wreq-util` эмуляция Chrome131/Android | рукопожатие согласовано с UA (JA3/JA4) — антибан | [15](./docs/adr/15-wreq-emulation-reqwest-to-dev-deps.md) |
 | Фаза 5: однопроходные filters, буфер CSV, xlsx constant_memory | filters ×1.5; xlsx 5000 строк — пик RSS 17.8 → 11.7 МБ | [17](./docs/adr/17-phase5-hot-path-polish.md) |
+| Удаление неиспользуемой публичной поверхности | 10 `pub`-элементов без вызовов в репозитории, но контракт библиотеки сохранён | [18](./docs/adr/18-remove-unused-public-surface.md) |
+| Возврат счётчиков `notify_errors`/`blocks` | ADR-18 удалил мутаторы, оставив поля `MetricsSnapshot`: API отдавал нули навсегда | [19](./docs/adr/19-restore-metrics-counters.md) |
 
 ## Feature flags
 
@@ -93,10 +101,37 @@ TOML
 ## Tests
 
 ```bash
-cargo test                 # default: 57 unit + golden/e2e-сьюты
-cargo test --test evals    # извлечение, dedup, фильтры
-cargo test --test datasets # golden-сверка с evals/datasets/v1/*.json
-cargo test --test gen_datasets -- --ignored  # обновить датасеты
+cargo test --locked                 # default: unit + golden/e2e/integration
+cargo test --locked --all-features  # полная матрица: 103 выполненных теста
+cargo test --locked --test evals    # извлечение, dedup, фильтры
+cargo test --locked --test datasets # golden-сверка с evals/datasets/v1/*.json
+cargo test --locked --test gen_datasets -- --ignored  # обновить датасеты
+```
+
+## Метрики
+
+`GET /metrics` (и `status`, `serve`) отдают шесть счётчиков процесса —
+все инкрементируются из кода (ADR-19):
+
+| Поле | Инкремент | Где |
+|------|-----------|-----|
+| `pages` | страница каталога обработана | `Monitor::run_once` |
+| `new_ads` | объявление прошло фильтры и дедуп | `Monitor::run_once` |
+| `fetch_errors` | сетевой отказ/нечитаемое тело | `Monitor::run_once` |
+| `parse_errors` | ошибка извлечения из ответа | `Monitor::run_once` |
+| `notify_errors` | Telegram/VK не приняли сообщение | `main.rs` notify-замыкание |
+| `blocks` | провайдер ответил 403/429/439 | `AvitoClient::request`, `report_block` |
+
+При фиче `otel` каждый инкремент дублируется в OTLP как
+`avito.<имя_поля>`.
+
+Проверки качества, которые выполняет CI:
+
+```bash
+cargo fmt --all --check
+cargo clippy --locked --all-features --lib --bins -- -D warnings
+cargo clippy --locked --all-features --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
 ```
 
 Бенчимарки (release, минимум из 5–7 прогонов):

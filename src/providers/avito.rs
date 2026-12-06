@@ -87,6 +87,7 @@ pub struct AvitoClient {
     proxy_idx: AtomicUsize,
     cookies_path: Mutex<Option<PathBuf>>,
     own_cookies: Mutex<Option<String>>,
+    metrics: Arc<crate::observability::Metrics>,
 }
 
 impl std::fmt::Debug for AvitoClient {
@@ -100,7 +101,14 @@ impl std::fmt::Debug for AvitoClient {
 
 impl AvitoClient {
     /// Собрать клиента из конфига.
-    pub fn new(cfg: Arc<AppConfig>, redactor: Arc<Redactor>) -> Result<Self> {
+    ///
+    /// `metrics` нужен для счётчика блокировок (ADR-18): `report_block`
+    /// инкрементит `avito.blocks` и логирует причину ротации прокси.
+    pub fn new(
+        cfg: Arc<AppConfig>,
+        redactor: Arc<Redactor>,
+        metrics: Arc<crate::observability::Metrics>,
+    ) -> Result<Self> {
         let mut builder = Client::builder()
             // ADR-15: эмуляция — первой, она перезаписывает TLS/H1/H2-опции.
             .emulation(emulation())
@@ -131,6 +139,7 @@ impl AvitoClient {
                 None
             }),
             own_cookies: Mutex::new(None),
+            metrics,
             cfg,
         })
     }
@@ -247,6 +256,7 @@ impl AvitoClient {
                 "avito status {status} (attempt {attempt}/{max_retries}), reason={reason:?}, url={redacted_url}"
             );
             if let Some(reason) = reason {
+                self.metrics.inc_blocks();
                 self.rotate_proxy_and_report(reason);
             }
             if bad_in_a_row >= self.cfg.block_threshold {
@@ -336,6 +346,7 @@ impl PageFetcher for AvitoClient {
 
     async fn report_block(&self, reason: BlockReason) {
         tracing::warn!("block reported by caller: {reason}");
+        self.metrics.inc_blocks();
         self.rotate_proxy();
     }
 }
@@ -546,7 +557,8 @@ mod tests {
     fn client_builds_with_emulation() {
         let cfg = crate::dto::AppConfig::default();
         let redactor = crate::security::Redactor::from_config(&cfg);
-        let client = AvitoClient::new(Arc::new(cfg), Arc::new(redactor));
+        let metrics = Arc::new(crate::observability::Metrics::new());
+        let client = AvitoClient::new(Arc::new(cfg), Arc::new(redactor), metrics);
         assert!(client.is_ok(), "клиент с эмуляцией должен собираться");
     }
 

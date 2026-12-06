@@ -95,12 +95,19 @@ impl Metrics {
         #[cfg(feature = "otel")]
         self.bump_otel("avito.parse_errors");
     }
+
+    /// Инкремент ошибок доставки уведомлений (ADR-18: публичная поверхность
+    /// библиотеки + контракт `GET /metrics`; вызывается из `main.rs` при
+    /// провале Telegram/VK).
     #[doc(hidden)]
     pub fn inc_notify_errors(&self) {
         Self::bump(&self.notify_errors);
         #[cfg(feature = "otel")]
         self.bump_otel("avito.notify_errors");
     }
+
+    /// Инкремент счётчика блокировок (ADR-18). Вызывается из
+    /// `AvitoClient::report_block` при 403/429/439.
     #[doc(hidden)]
     pub fn inc_blocks(&self) {
         Self::bump(&self.blocks);
@@ -201,5 +208,83 @@ impl OtelHandle {
     #[cfg(not(feature = "otel"))]
     const fn none() -> Self {
         Self {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// ADR-18: `inc_notify_errors`/`inc_blocks` — часть контракта
+    /// `GET /metrics`. Регрессия: после удаления «неиспользуемой» публичной
+    /// поверхности поля остались в `MetricsSnapshot`, но никогда не
+    /// инкрементировались — API отдавал `notify_errors: 0` навсегда.
+    #[test]
+    fn counters_increment_and_snapshot_roundtrip() {
+        let m = Metrics::new();
+        assert_eq!(
+            m.snapshot(),
+            MetricsSnapshot::default(),
+            "новые метрики нулевые"
+        );
+
+        m.inc_pages();
+        m.inc_new_ads();
+        m.inc_fetch_errors();
+        m.inc_parse_errors();
+        m.inc_notify_errors();
+        m.inc_notify_errors();
+        m.inc_blocks();
+
+        let s = m.snapshot();
+        assert_eq!(s.pages, 1);
+        assert_eq!(s.new_ads, 1);
+        assert_eq!(s.fetch_errors, 1);
+        assert_eq!(s.parse_errors, 1);
+        assert_eq!(s.notify_errors, 2);
+        assert_eq!(s.blocks, 1);
+    }
+
+    /// ADR-18: каждое поле `MetricsSnapshot` должно быть достижимо — иначе
+    /// контракт API врёт. Перечисляем все шесть полей поимённо.
+    #[test]
+    fn every_snapshot_field_is_reachable() {
+        let m = Metrics::new();
+        for inc in [
+            Metrics::inc_pages,
+            Metrics::inc_new_ads,
+            Metrics::inc_fetch_errors,
+            Metrics::inc_parse_errors,
+            Metrics::inc_notify_errors,
+            Metrics::inc_blocks,
+        ] {
+            inc(&m);
+        }
+        let s = m.snapshot();
+        let all = [
+            s.pages,
+            s.new_ads,
+            s.fetch_errors,
+            s.parse_errors,
+            s.notify_errors,
+            s.blocks,
+        ];
+        assert_eq!(all, [1, 1, 1, 1, 1, 1], "каждый счётчик дойдёт до 1");
+    }
+
+    /// Счётчики разделяемые: `Arc<Metrics>` инкрементится изнутри, снимок
+    /// виден снаружи — так их используют `Monitor`, `AvitoClient` и notify.
+    #[test]
+    fn counters_are_shared_and_monotonic() {
+        let m = Arc::new(Metrics::new());
+        let inner = Arc::clone(&m);
+        inner.inc_pages();
+        inner.inc_pages();
+        assert_eq!(m.snapshot().pages, 2, "снимок видит чужие инкременты");
+
+        let before = m.snapshot().pages;
+        m.inc_pages();
+        assert!(m.snapshot().pages > before, "счётчик монотонно растёт");
     }
 }
