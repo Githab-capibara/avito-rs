@@ -4,6 +4,9 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  # Ручной перезапуск без пуша: CI триггерился только на push/PR, и после
+  # fast-forward мержа проверить master можно было лишь новым коммитом.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
