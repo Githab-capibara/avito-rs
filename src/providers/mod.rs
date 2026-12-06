@@ -2,7 +2,7 @@
 //!
 //! Всё остальное — чистые функции и хранилище. Фетчер отдаёт распарсенный
 //! ответ и сырые байты; решение «как получать данные» (режим, прокси, cookies)
-//! спрятано в [`AvitoClient`] за трейтом [`PageFetcher`].
+//! спрятано в [`avito::AvitoClient`] за трейтом [`PageFetcher`].
 
 pub mod avito;
 pub mod backoff;
@@ -39,18 +39,6 @@ impl FetchedPage {
         self.body
             .get_or_init(|| sonic_rs::from_slice(&self.raw_body).ok())
             .as_ref()
-    }
-
-    /// Хелпер для тестов: JSON-ответ (тело уже разобрано).
-    #[must_use]
-    pub fn from_json(url: impl Into<String>, body: sonic_rs::Value) -> Self {
-        let raw = body.to_string().into_bytes();
-        Self {
-            url: url.into(),
-            status: 200,
-            body: std::sync::OnceLock::from(Some(body)),
-            raw_body: raw,
-        }
     }
 
     /// Хелпер: сырые байты (JSON разберётся лениво при [`Self::json`]).

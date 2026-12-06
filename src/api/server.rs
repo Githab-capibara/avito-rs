@@ -131,6 +131,10 @@ impl ApiState {
     }
 
     /// Ждущий shutdown-приёмник наружу.
+    ///
+    /// ADR-18 group 2: сохранить как публичную поверхность библиотеки —
+    /// внешний встраиватель может дожидаться shutdown-сигнала через
+    /// `ApiState`, не зная про внутренний `watch::Sender`.
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<bool> {
         self.initial.clone()
@@ -286,6 +290,19 @@ mod tests {
         assert_eq!(st.status().await.state, crate::api::RunState::Stopped);
         st.set_state(crate::api::RunState::Running).await;
         assert_eq!(st.status().await.state, crate::api::RunState::Running);
+    }
+
+    /// ADR-18 group 2: `subscribe` — публичный доступ к shutdown-сигналу.
+    /// Внешний встраиватель дожидается остановки, не зная про `watch::Sender`.
+    #[tokio::test]
+    async fn subscribe_exposes_signal_and_reflects_sends() {
+        let cfg = Arc::new(crate::dto::AppConfig::default());
+        let st = ApiState::new(cfg, Arc::new(crate::observability::Metrics::new()));
+        let rx = st.subscribe();
+        assert!(!*rx.borrow(), "стартовый сигнал — false");
+
+        let _ = st.signal.send(true);
+        assert!(*rx.borrow(), "подписчик видит сигнал остановки");
     }
 
     #[test]

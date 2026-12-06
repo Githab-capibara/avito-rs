@@ -13,7 +13,6 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use opentelemetry::KeyValue;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::trace::SdkTracerProvider;
@@ -141,34 +140,6 @@ impl Drop for OtelGuard {
             tracing::warn!("otel: tracer shutdown failed: {e}");
         }
     }
-}
-
-/// Счётчик, зарегистрированный в OTel (через `metrics`, чтобы не тащить
-/// глобальный meter в каждый вызов инкремента).
-#[derive(Debug, Clone)]
-pub struct OtelCounter {
-    inner: metrics::Counter,
-}
-
-impl OtelCounter {
-    /// Зарегистрировать именованный счётчик.
-    #[must_use]
-    pub fn new(name: &'static str, description: &'static str) -> Self {
-        let inner =
-            metrics::counter!(name, "service" => SERVICE_NAME, "description" => description);
-        Self { inner }
-    }
-
-    /// +1
-    pub fn inc(&self) {
-        self.inner.increment(1);
-    }
-}
-
-/// Атрибут-лейбл для span'а (обёртка, чтобы `KeyValue` не утекал в код вызова).
-#[must_use]
-pub fn attr(key: &'static str, value: impl Into<String>) -> KeyValue {
-    KeyValue::new(key, value.into())
 }
 
 #[cfg(test)]

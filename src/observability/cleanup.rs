@@ -4,7 +4,6 @@
 //! `max_files` самых свежих. Ошибки ФС не роняют процесс.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// Признак «это лог-файл»: имя содержит `.log` или суффикс архив.
 fn is_log_file(path: &Path) -> bool {
@@ -71,26 +70,6 @@ pub fn clean_old_logs(
     }
 
     Ok(removed)
-}
-
-/// JSON-лог: безопасная запись события (секреты уже отредактированы выше).
-pub fn append_json_line(path: &Path, line: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| anyhow::anyhow!("open {}: {e}", path.display()))?;
-    f.write_all(line.as_bytes())
-        .and_then(|_| f.write_all(b"\n"))
-        .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-    Ok(())
-}
-
-/// Сколько секунд ждать между чистильщиками (1 час).
-#[must_use]
-pub const fn cleanup_interval() -> Duration {
-    Duration::from_secs(3_600)
 }
 
 #[cfg(test)]

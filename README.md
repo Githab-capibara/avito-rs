@@ -102,7 +102,7 @@ REST API (`serve`, feature `api`): `GET /status`, `GET /metrics`, `GET /urls` �
 
 ```bash
 cargo test --locked                 # default: unit + golden/e2e/integration
-cargo test --locked --all-features  # полная матрица: 103 выполненных теста
+cargo test --locked --all-features  # полная матрица: 108 выполненных тестов
 cargo test --locked --test evals    # извлечение, dedup, фильтры
 cargo test --locked --test datasets # golden-сверка с evals/datasets/v1/*.json
 cargo test --locked --test gen_datasets -- --ignored  # обновить датасеты

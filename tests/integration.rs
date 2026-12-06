@@ -378,3 +378,29 @@ fn validate_config_reports_syntax_span() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("line 1"), "ожидали позицию: {stderr}");
 }
+
+/// ADR-18 group 2: публичная поверхность библиотеки, на которую нет
+/// вызовов в репозитории. Внешний потребитель тянет её по полному пути
+/// `avito_rs::…`, поэтому отсутствие члена — ломающая замена.
+/// Ошибка компиляции здесь и есть тест.
+#[cfg(feature = "html-fallback")]
+#[test]
+fn library_surface_v2_html_reachable_by_full_path() {
+    assert_eq!(
+        avito_rs::extractors::v2_html::V2HtmlExtractor::decode_string("tab\\there"),
+        Some("tab\there".to_owned()),
+        "decode_string доступен по полному пути библиотеки"
+    );
+}
+
+#[cfg(feature = "api")]
+#[test]
+fn library_surface_api_state_subscribe_reachable_by_full_path() {
+    let st = avito_rs::api::server::ApiState::new(
+        std::sync::Arc::new(avito_rs::dto::AppConfig::default()),
+        std::sync::Arc::new(avito_rs::observability::Metrics::new()),
+    );
+    let rx: tokio::sync::watch::Receiver<bool> =
+        avito_rs::api::server::ApiState::subscribe(&st);
+    assert!(!*rx.borrow(), "стартовый сигнал — false");
+}
