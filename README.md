@@ -134,6 +134,23 @@ cargo clippy --locked --all-features --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
 ```
 
+Матрица тестов CI — шесть комбинаций (дефолт, каждая фича, `all-features`
+вместе), в каждой `cargo test --locked`:
+
+| Фичи | Тестов пройдено |
+|------|-----------------|
+| (дефолт) | 81 |
+| `api` | 91 |
+| `xlsx` | 86 |
+| `html-fallback` | 91 |
+| `otel` | 83 |
+| `api,html-fallback,xlsx` | 106 |
+| все сразу | 108 |
+
+MSRV 1.98 проверяется только сборкой — `cargo build --locked` и
+`cargo build --locked --all-features`; clippy/fmt зависят от версии тулчейна
+и не говорят о минимальной компилируемости.
+
 Бенчимарки (release, минимум из 5–7 прогонов):
 
 ```bash

@@ -7,7 +7,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
 
 jobs:
   test:
@@ -16,23 +15,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Дефолт, каждая фича по отдельности и полная матрица.
         features:
           - ""
           - api
           - xlsx
           - html-fallback
+          - otel
           - api,html-fallback,xlsx
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --features "${{ matrix.features }}"
+        run: cargo build --locked --features "${{ matrix.features }}"
       - name: Test
-        run: cargo test --features "${{ matrix.features }}"
+        run: cargo test --locked --features "${{ matrix.features }}"
 
   lint:
-    name: clippy + fmt
+    name: fmt + clippy + rustdoc
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +43,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: fmt
         run: cargo fmt --all --check
-      - name: clippy (lib, no deps' pedantic noise)
-        run: cargo clippy --all-features --lib --bins -- -D warnings
-      - name: clippy (tests)
-        run: cargo clippy --all-features --all-targets -- -D warnings || true
+      # lib+bin отдельно: dev-deps не должны ронять основные гейты.
+      - name: clippy (lib, bins)
+        run: cargo clippy --locked --all-features --lib --bins -- -D warnings
+      # Все цели, включая тесты/бенчи. Это тот же гейт, что и локально:
+      # без `|| true`, иначе предупреждение в тесте проходит CI незамеченным.
+      - name: clippy (all targets)
+        run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: rustdoc
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
 
   msrv:
     name: MSRV 1.98
@@ -55,5 +61,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --all-features
+      # MSRV — только сборка. clippy/fmt зависят от версии тулчейна и
+      # не говорят о том, компилируется ли крейт на заявленном минимуме.
+      - name: fmt (не гейт на MSRV)
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: build (default)
+        run: cargo build --locked
+      - name: build (all features)
+        run: cargo build --locked --all-features
